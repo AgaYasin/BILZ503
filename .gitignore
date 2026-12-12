@@ -1,0 +1,135 @@
+# =====================================================================
+# CoAP/DTLS/OSCORE saldırı tespiti projesi - .gitignore
+# Bu repo herkese açık yayınlanacak. Commit etmeden önce her zaman
+# "git status" ile neyin gittiğine bakın.
+# =====================================================================
+
+# ---------------------------------------------------------------------
+# 1. Deney verisi (pcap, etiket, öznitelik CSV'leri)
+#    Veri seti repoya değil, Zenodo'ya (kalıcı DOI ile) yüklenecek.
+#    data/ klasörünün kendisi repoda kalsın diye .gitkeep hariç tutuldu;
+#    tcpdump bu klasör yoksa dosya yazamıyor.
+# ---------------------------------------------------------------------
+testbed/data/*
+!testbed/data/.gitkeep
+data/
+*.pcap
+*.pcapng
+*.cap
+
+# ---------------------------------------------------------------------
+# 2. Anahtar, sertifika ve parolalar
+#    DTLS ve OSCORE aşamasında PSK, sertifika ve özel anahtar üreteceğiz.
+#    Bunlar ASLA repoya girmemeli; container içinde üretilmeli.
+# ---------------------------------------------------------------------
+*.pem
+*.key
+*.crt
+*.csr
+*.der
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.psk
+*secret*
+*secrets*
+id_rsa*
+id_ed25519*
+*.gpg
+
+# ---------------------------------------------------------------------
+# 3. Ortam değişkenleri ve yerel ayarlar
+#    .env dosyaları kullanıcı adı, yerel yol, token içerebilir.
+#    Paylaşılacak örnek ayarlar .env.example adıyla commit edilir.
+# ---------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+
+# Kişisel docker-compose değişiklikleri (yerel yol, kişisel port vb.)
+docker-compose.override.yml
+compose.override.yml
+
+# Docker kimlik bilgileri (registry parolası içerebilir)
+.docker/
+config.json.bak
+
+# ---------------------------------------------------------------------
+# 4. Python
+# ---------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+env/
+.python-version
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Eğitilmiş modeller (yeniden üretilebilir, büyük olabilir)
+*.pkl
+*.joblib
+*.onnx
+models/
+
+# ---------------------------------------------------------------------
+# 5. Editörler
+#    Bu klasörler bilgisayarınızın klasör yollarını ve kullanıcı adınızı
+#    içerebilir.
+# ---------------------------------------------------------------------
+.vscode/
+.idea/
+*.code-workspace
+*.swp
+*.swo
+*~
+
+# ---------------------------------------------------------------------
+# 6. İşletim sistemi dosyaları
+# ---------------------------------------------------------------------
+# Windows
+Thumbs.db
+ehthumbs.db
+desktop.ini
+$RECYCLE.BIN/
+*.lnk
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+# Linux
+.directory
+.Trash-*
+
+# ---------------------------------------------------------------------
+# 7. Log, geçici dosya ve kişisel notlar
+# ---------------------------------------------------------------------
+*.log
+logs/
+*.tmp
+*.bak
+.bash_history
+.zsh_history
+notes_private/
+scratch/
+
+# ---------------------------------------------------------------------
+# 8. Makale çalışma dosyaları
+#    Overleaf kaynak dosyaları paper/ altında kalır, derleme çıktıları gitmez.
+# ---------------------------------------------------------------------
+paper/**/*.aux
+paper/**/*.bbl
+paper/**/*.blg
+paper/**/*.fdb_latexmk
+paper/**/*.fls
+paper/**/*.out
+paper/**/*.synctex.gz
+paper/**/*.toc

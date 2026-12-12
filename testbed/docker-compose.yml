@@ -1,0 +1,58 @@
+services:
+  coap-server:
+    build: ./server
+    container_name: coap-server
+    networks:
+      iot_net:
+        ipv4_address: 172.28.0.10
+
+  capture:
+    build: ./capture
+    container_name: capture
+    depends_on: [coap-server]
+    network_mode: "service:coap-server"
+    cap_add: ["NET_RAW", "NET_ADMIN"]
+    volumes:
+      - ./data:/data
+    command: ["sh", "-c", "sleep 3 && tcpdump -i eth0 -U -w /data/pcap_nosec_p1_r1.pcap 'udp port 5683'"]
+
+  benign-client:
+    build: ./client
+    container_name: benign-client
+    depends_on: [coap-server]
+    environment:
+      - COAP_SERVER=coap-server
+    networks:
+      iot_net:
+        ipv4_address: 172.28.0.20
+
+  attacker:
+    build: ./attacker
+    container_name: attacker
+    depends_on: [coap-server]
+    environment:
+      - COAP_SERVER=coap-server
+      - SESSION_ID=nosec_p1_r1
+      - DURATION=45
+    volumes:
+      - ./data:/data
+    networks:
+      iot_net:
+        ipv4_address: 172.28.0.30
+
+  pipeline:
+    build: ../pipeline
+    profiles: ["analysis"]
+    network_mode: "none"
+    environment:
+      - SESSION_ID=nosec_p1_r1
+      - WINDOW=1.0
+    volumes:
+      - ./data:/data
+
+networks:
+  iot_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/16

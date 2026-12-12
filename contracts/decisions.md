@@ -1,0 +1,4 @@
+Karar: Dikey dilim için yakalama noktası, ayrı bir router konteyneri yerine sunucunun ağ alanını paylaşan bir tcpdump yan-konteyneri (sidecar) olacak. Sebep: Docker köprü ağı anahtarlamalıdır; pasif bir dinleyici başka konteynerlerin trafiğini göremez. Gerçek bir inline router iki alt ağ + IP yönlendirme + rota ayarı ister; bu, yeni başlayan biri için dilimi gereksiz yere riske atar. Sunucu merkezi düğüm olduğu için (amplifikasyonda yansıtıcı da odur) sunucuda yakalamak dilim için yeterli ve güvenilirdir. Kurban düğümü + IP sahteleme + gerçek router'a 3. haftada geçilecek.
+
+Yakalama arayüzü eth0, çünkü MAC etiketlemesi tam Ethernet çerçevesi gerektiriyor.
+Dilimde granülerlik 1 saniyelik pencere, çünkü aiocoap istemcisi tek soket kullanıyor ve saldırı tek akış oluşturuyor.
