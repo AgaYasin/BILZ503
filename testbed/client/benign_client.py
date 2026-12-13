@@ -1,23 +1,14 @@
+"""Benign IoT istemcisi: MODE=nosec ise coap://, MODE=dtls ise coaps:// + PSK."""
 import asyncio
-import os
-import random
-from aiocoap import Context, Message, GET
 
-SERVER = os.environ.get("COAP_SERVER", "coap-server")
+from coap_common import MODE, benign_loop, make_context, uri
 
 
 async def main():
-    protocol = await Context.create_client_context()
+    ctx = await make_context()
     await asyncio.sleep(2)  # sunucu ayağa kalksın
-    print(f"Benign istemci basladi, hedef: {SERVER}", flush=True)
-    while True:
-        try:
-            req = Message(code=GET, uri=f"coap://{SERVER}/time")
-            resp = await protocol.request(req).response
-            print(f"GET /time -> {resp.code}", flush=True)
-        except Exception as e:
-            print(f"istek hatasi: {e}", flush=True)
-        await asyncio.sleep(random.uniform(0.5, 2.0))  # gerçekçi düzensiz aralık
+    print(f"Benign istemci basladi, mod={MODE}, hedef: {uri('/time')}", flush=True)
+    await benign_loop(ctx)
 
 
 if __name__ == "__main__":

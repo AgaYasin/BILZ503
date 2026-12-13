@@ -29,7 +29,9 @@ services:
     command: ["sh", "-c", "sleep 2 && tcpdump -i eth0 -U -w /data/pcap_spike.pcap 'udp portrange 5683-5685'"]
 
   dtls-client:
-    build: ./client
+    build:
+      context: .
+      dockerfile: client/Dockerfile
     secrets: [dtls_psk]
     container_name: dtls-spike-client
     depends_on: [coap-server, capture]

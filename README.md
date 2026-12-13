@@ -196,54 +196,73 @@ docker run --rm -v "${PWD}/secrets:/s" alpine:3.20 sh -c 'head -c 16 /dev/urando
 ✅ **Beklenen:** `secrets/dtls_psk` dosyası oluşur, içinde 32 karakterlik onaltılık bir metin vardır (16 baytlık anahtar; aiocoap'ın DTLS kütüphanesi daha uzununu kabul etmez). `git status` bu dosyayı **göstermemelidir**.
 ❌ **DTLS konteyneri `PSK dosyasi yok` diyerek kapanıyorsa:** Bu adım atlanmıştır.
 
-### 5.3 Test yatağını başlatma
+### 5.3 Bir oturum çalıştırma
+
+Her çalıştırma **bir oturum** üretir: bir güvenlik modunda, sabit bir zaman çizelgesiyle (120 sn) tek bir pcap. Oturumun hangi mod olduğu ortam değişkenleriyle seçilir; dosya adları bunlardan otomatik türetilir (bkz. [contracts/session.md](contracts/session.md)). Elle dosya adı yazmayın.
+
+Oturumu **yakalama konteyneri yönetir**: 120 saniye dolunca kendisi çıkar, `--exit-code-from capture` sayesinde diğer konteynerler de durur.
+
+**NoSec oturumu (şifresiz):**
 
 ```
-docker compose up --build
+# macOS / Linux
+docker compose up --build --abort-on-container-exit --exit-code-from capture
+
+# Windows (PowerShell)
+docker compose up --build --abort-on-container-exit --exit-code-from capture
 ```
 
-`--build` ile Docker önce imajları kurar, sonra konteynerleri başlatır.
+**DTLS oturumu (şifreli kanal, PSK):** önce [5.2.1](#521-dtls-psk-yalnızca-dtls-modları-için-bir-kez)'deki PSK adımını yapın, sonra:
 
-**Ne kadar sürer?**
-- **İlk çalıştırma:** 3-5 dakika (imajlar internetten indirilip kuruluyor). Bu sırada `=> [attacker 2/4] RUN pip install ...` gibi satırlar akar. Normaldir, bekleyin.
-- **Sonraki çalıştırmalar:** Kurulum atlanır, saldırının kendisi yaklaşık **1 dakika** sürer.
+```
+# macOS / Linux
+MODE=dtls COOKIE=on docker compose up --build --abort-on-container-exit --exit-code-from capture
+
+# Windows (PowerShell)
+$env:MODE="dtls"; $env:COOKIE="on"; docker compose up --build --abort-on-container-exit --exit-code-from capture
+```
+
+> PowerShell'de değişkenler oturum boyunca kalır. NoSec'e dönmek için yeni bir terminal açın ya da `Remove-Item Env:MODE,Env:COOKIE` çalıştırın.
+
+`COOKIE` yalnızca `MODE=dtls` ile verilir: `on` (HelloVerifyRequest açık) veya `off` (kapalı). `MODE=nosec` iken `COOKIE` verilmemeli; verirseniz oturum **hata vererek kapanır** (bu kasıtlı: tutarsız metadata'yı en baştan engeller).
+
+**Ne kadar sürer?** İlk çalıştırma imaj kurulumuyla 3-8 dakika (Java sunucu ve tinydtls derlenir). Sonraki çalıştırmalarda oturumun kendisi **yaklaşık 2 dakika** (120 sn + kurulum/kapanış).
 
 **Bu terminal artık meşgul.** Logları canlı gösterir, kapatmayın.
 
-✅ **Beklenen loglar (bu sırayla):**
+✅ **Beklenen loglar (NoSec için, bu sırayla):**
 
 ```
-coap-server    | CoAP sunucusu 5683/udp portunda hazir (NoSec)
-benign-client  | Benign istemci basladi, hedef: coap-server
-benign-client  | GET /time -> 2.05 Content
-benign-client  | GET /time -> 2.05 Content
-attacker       | Saldiri basladi mac=02:42:ac:1c:00:1e sure=45.0s
-...  (yaklaşık 45 saniye boyunca benign-client satırları akmaya devam eder)
-attacker       | Saldiri bitti, etiket yazildi: labels_nosec_p1_r1.json
-attacker exited with code 0
+coap-server    | CoAP sunucusu hazir (Californium, NoSec, 5683/udp)
+capture        | Oturum basladi: nosec_p1_r1 (port 5683, 120 sn)
+benign-client  | Benign istemci basladi, mod=nosec, hedef: coap://coap-server/time
+attacker-a2    | A2 benign faz: mac=..., 30 sn normal trafik
+...  (30 saniye normal trafik)
+attacker-a2    | A2 ele gecirildi: /large?n=1024 amplifikasyonu, 90 sn, ~150/sn, eszamanli=8
+attacker-a2    | A2 saldiri bitti, etiket yazildi: labels_nosec_p1_r1.json
+capture        | Oturum bitti: /data/pcap_nosec_p1_r1.pcap, /data/labels_nosec_p1_r1.json
+capture exited with code 0
 ```
 
-`mac=` sonrasındaki adres sizde farklı olabilir, önemli değil.
+DTLS'te ilk satır `(Californium, DTLS PSK, 5684/udp, cookie=on)` olur; saldırgan `[A2 benign]` satırlarını `coaps://` üzerinden üretir.
 
 **Nasıl anlarım ki her şey yolunda?**
 
 | Gördüğünüz | Anlamı | Ne yapın |
 |---|---|---|
-| `coap-server` hazır satırı + `GET /time -> 2.05 Content` satırları akıyor | Sunucu ve istemci konuşuyor | Beklemeye devam |
-| `Saldiri basladi` geldi | Saldırı başladı | Yaklaşık 45 saniye bekleyin |
-| `Saldiri bitti, etiket yazildi` geldi | **Kayıt tamamlandı** | 5.4'e geçin |
-| `Saldiri basladi` geldi ama 2 dakika geçti, `bitti` yok | Saldırgan takıldı | Bkz. [Sorun giderme](#8-sorun-giderme) |
-| `GET /time` satırlarında `istek hatasi` yazıyor | İstemci sunucuya ulaşamıyor | Bkz. [Sorun giderme](#8-sorun-giderme) |
+| `Oturum basladi` + benign-client satırları akıyor | Sunucu, yakalama ve istemci konuşuyor | Beklemeye devam |
+| `A2 ele gecirildi` geldi | Saldırı fazı başladı | ~90 saniye bekleyin |
+| `Oturum bitti` + `capture exited with code 0` | **Kayıt tamamlandı** | 5.5'e geçin |
+| `OTURUM HATASI: ...` ile hemen kapandı | Mod/metadata tutarsız (örn. NoSec + COOKIE) | Komuttaki değişkenleri düzeltin |
+| `PSK dosyasi yok` | DTLS için PSK üretilmemiş | [5.2.1](#521-dtls-psk-yalnızca-dtls-modları-için-bir-kez)'i yapın |
 
 ### 5.4 Test yatağını durdurma
 
-`Saldiri bitti` satırını gördükten sonra **ikinci bir terminal açın**, `testbed` klasörüne gidin ve:
+`--abort-on-container-exit` ile oturum **kendiliğinden durur**; genelde elle bir şey yapmanız gerekmez. Konteyner kalıntılarını temizlemek için (ikinci bir terminalde ya da `Ctrl + C`'den sonra):
 
 ```
 docker compose down
 ```
-
-> Neden ikinci terminal? İlk terminal logları göstermekle meşgul. Alternatif olarak ilk terminalde `Ctrl + C` tuşlarına basıp ardından aynı terminalde `docker compose down` yazabilirsiniz.
 
 ✅ **Beklenen:** Her konteyner için `Removed` satırları ve `Network testbed_iot_net Removed`.
 
@@ -257,18 +276,19 @@ dir data
 ls -lh data
 ```
 
-✅ **Beklenen:** İki yeni dosya:
+✅ **Beklenen:** O oturuma ait üç yeni dosya (NoSec için; DTLS'te `nosec` yerine `dtls-cookie-on`):
 
 | Dosya | İçeriği | Beklenen boyut |
 |---|---|---|
-| `pcap_nosec_p1_r1.pcap` | Yakalanan bütün paketler | Birkaç MB ile onlarca MB arası |
-| `labels_nosec_p1_r1.json` | Saldırganın MAC adresi ve saldırının başlangıç/bitiş zamanı | 1 KB'tan küçük |
+| `pcap_nosec_p1_r1.pcap` | Yakalanan bütün paketler | Onlarca MB |
+| `labels_nosec_p1_r1.json` | Saldırının zaman aralığı ve kaynağı (tehdit modeli A2) | 1 KB'tan küçük |
+| `session_nosec_p1_r1.json` | Oturumun zaman çizelgesi (yakalama yazar) | 1 KB'tan küçük |
 
 ❌ **pcap dosyası yoksa veya boyutu 0 ise:** Bkz. [Sorun giderme](#8-sorun-giderme).
 
-İsterseniz etiket dosyasını açıp bakın (Not Defteri veya VS Code ile). `attacker_mac` alanındaki adres, 5.3'teki `Saldiri basladi mac=...` satırındaki adresle **aynı** olmalı. Bu adres etiketlemenin anahtarıdır.
+Etiket dosyasındaki `start_ts`/`end_ts`, saldırının gerçek başlangıç ve bitişidir. Etiketleme artık MAC'e göre değil, **bu zaman aralığına** göre yapılır: saldırı aralığına düşen A2 trafiği "attack", gerisi "benign" (A2'nin ilk 30 saniyelik normal trafiği dahil).
 
-**İki dosya da varsa test yatağı tamam. Analize geçin.**
+**Üç dosya da varsa test yatağı tamam. Analize geçin.**
 
 ---
 
@@ -276,45 +296,55 @@ ls -lh data
 
 > **📁 Bu komut da `testbed` klasörünün içinde çalıştırılır.**
 
+Pipeline, oturumla **aynı metadata** ile çağrılır (hangi pcap'i okuyacağını böyle bulur). NoSec oturumunu analiz etmek için:
+
 ```
 docker compose --profile analysis run --rm pipeline
 ```
 
-Bu komut ne yapar?
-- `pipeline` konteynerini kurar ve çalıştırır (`--profile analysis`: bu konteyner normal `up` ile başlamaz, yalnızca böyle elle çağrılınca çalışır).
-- `data/` içindeki pcap ve etiket dosyalarını okur.
-- Trafiği 1 saniyelik pencerelere böler, her pencere için öznitelik hesaplar.
-- Saldırganın MAC adresine göre her pencereyi `attack` veya `benign` olarak etiketler.
-- Bir Random Forest modeli eğitir ve sonucu basar.
-- `--rm`: iş bitince konteyneri siler.
+DTLS oturumu için (oturumu hangi değişkenlerle başlattıysanız aynısı):
 
-**Ne kadar sürer?** İlk sefer kurulumla birlikte 1-2 dakika. Paketlerin okunması da paket sayısına göre bir dakika kadar sürebilir; ekranda bir süre hiçbir şey yazmaması normaldir.
+```
+# macOS / Linux
+MODE=dtls COOKIE=on docker compose --profile analysis run --rm pipeline
+# Windows (PowerShell): $env:MODE/$env:COOKIE hâlâ ayarlıysa düz komut yeter
+```
+
+Bu komut ne yapar?
+- `pipeline` konteynerini kurar ve çalıştırır (`--profile analysis`: normal `up` ile başlamaz, yalnızca böyle elle çağrılınca çalışır).
+- Oturumun `session_*.json` zaman çizelgesini ve `labels_*.json` etiketini okur, sonra pcap'i.
+- Trafiği 1 saniyelik pencerelere böler, her pencere için `A_` öznitelikleri hesaplar.
+- Her pencereyi **zaman aralığına** göre etiketler: A2 kaynağının saldırı aralığına düşen trafiğini içeren pencere `attack`, gerisi `benign`.
+- Bir Random Forest modeli eğitir ve sonucu basar. `--rm`: iş bitince konteyneri siler.
+
+**Ne kadar sürer?** İlk sefer kurulumla birlikte 1-2 dakika.
 
 ✅ **Beklenen çıktı (sayılar sizde biraz farklı olacak):**
 
 ```
-107722 paket okundu, 103 pencere olustu
+nosec_p1_r1: 120892 paket oturum icinde, 6 paket izgara disinda (atlandi)
+192 pencere olustu (izgara: akis basina 120 pencere)
 CSV yazildi: /data/features_nosec_p1_r1.csv
-label
-benign    66
-attack    37
+label   attack  benign
+source
+A2          90      24
+benign       0      78
 
-Macro-F1: 1.0
-Karmasiklik matrisi [benign, attack]:
-[[20  0]
- [ 0 11]]
+Macro-F1: 1.0 (tek oturum, bulgu degil)
 ```
+
+`source` satırları yalnızca kontrol içindir (özniteliğe girmez): `benign` kaynağın hiç `attack` penceresi olmamalı, A2'nin hem benign (ilk 30 sn) hem attack pencereleri olmalı.
 
 **Nasıl anlarım ki her şey yolunda?**
 
 | Kontrol | Yolunda | Sorun var |
 |---|---|---|
-| Paket sayısı | On binlerce (örn. 50.000-150.000) | Birkaç yüz veya 0 → yakalama çalışmamış |
-| `label` altında iki sınıf | Hem `benign` hem `attack` var | `UYARI: tek sinif var` → etiketleme çalışmamış |
-| `attack` pencere sayısı | 30-46 civarı | 0 → MAC eşleşmiyor |
-| Macro-F1 | 0.95-1.0 arası | Çok düşük → bize haber verin |
+| Oturum içi paket | On binlerce | Birkaç yüz veya 0 → yakalama çalışmamış |
+| Toplam pencere | ~190-210 | Çok düşük → saldırı erken durmuş olabilir (bkz. decisions.md) |
+| `attack` pencere | ~90 | 0 → etiket/zaman çizelgesi eşleşmiyor |
+| Macro-F1 | 0.95-1.0 | Çok düşük → bize haber verin |
 
-Ayrıca `data/` klasöründe üçüncü bir dosya oluşmuş olmalı: `features_nosec_p1_r1.csv`. Excel ile açıp bakabilirsiniz; her satır bir zaman penceresi, `A_` ile başlayan sütunlar öznitelikler, son sütun etiket.
+Ayrıca `data/` klasöründe `features_nosec_p1_r1.csv` oluşmuş olmalı; her satır bir zaman penceresi, `A_` sütunları öznitelikler, son sütun etiket.
 
 **Bu çıktıyı aldıysanız kurulumunuz ekibin geri kalanıyla aynı durumda demektir. 🎉**
 
@@ -339,10 +369,12 @@ Gerçek değerlendirme şunlarla yapılacak: 4 güvenlik modu × 3 ağ profili �
 | `no configuration file provided: not found` | Yanlış klasördesiniz | `cd testbed` ile test yatağı klasörüne geçin |
 | `services.build must be a mapping` veya `mapping key ... already defined` | `docker-compose.yml`'de girinti hatası | Servis adları (`attacker:`) **2 boşluk**, altındaki alanlar (`build:`) **4 boşluk** içeride olmalı. **Tab kullanmayın**, yalnızca boşluk. Düzeltip `docker compose config` ile kontrol edin. |
 | `Pool overlaps with other one on this address space` | `172.28.0.0/16` adres aralığı bilgisayarınızda başka bir ağla çakışıyor (VPN olabilir) | VPN'i kapatın veya `docker network prune` çalıştırın. Olmazsa ekibe haber verin, adres aralığını birlikte değiştirelim. |
-| `Saldiri basladi` geldi, 2 dakika geçti, `bitti` yok | `attacker.py` eski sürüm | `git pull` ile son sürümü alın, `docker compose up --build` ile yeniden kurun |
+| `OTURUM HATASI: ...` ile hemen kapandı | Mod/metadata tutarsız (örn. `MODE=nosec` + `COOKIE`, ya da `MODE=dtls` ama `COOKIE` yok) | Başlatma komutundaki değişkenleri düzeltin (5.3) |
+| `PSK dosyasi yok` | DTLS için PSK üretilmemiş | [5.2.1](#521-dtls-psk-yalnızca-dtls-modları-için-bir-kez)'i yapın |
+| DTLS'te el sıkışma olmuyor / istemci susuyor | PSK 16 bayt değil | PSK dosyası 32 hex karakter olmalı; silip 5.2.1'i tekrar yapın |
 | `benign-client` satırlarında `istek hatasi` | Sunucu henüz hazır değil | İlk birkaç satırda normaldir. Sürekli devam ediyorsa `docker compose down` ve tekrar `up --build` |
 | pcap dosyası yok veya 0 KB | `data` klasörü yok ya da yakalama başlamadı | `data` klasörünü kontrol edin (5.2). `docker compose logs capture` ile yakalama konteynerinin hatasına bakın. |
-| Analizde `UYARI: tek sinif var` | Etiket dosyasındaki MAC pcap'te bulunamadı | pcap ve etiket dosyası aynı çalıştırmadan mı? İkisini silip 5. bölümü baştan yapın. |
+| Analizde `UYARI: tek sinif var` | Saldırı fazı hiç trafik üretmemiş ya da etiket zaman çizelgesiyle eşleşmiyor | pcap, etiket ve `session_*.json` aynı çalıştırmadan mı? Üçünü silip 5. bölümü baştan yapın. |
 | Analizde `FileNotFoundError` | pcap veya etiket dosyası eksik | 5.5'teki kontrolü yapın |
 | Windows'ta `data` klasörüne erişim/izin hatası | Docker Desktop dosya paylaşımı | Docker Desktop → Settings → Resources → File sharing ayarlarını kontrol edin |
 | Her şey karıştı, temiz başlamak istiyorum | — | `testbed` içinde: `docker compose down`, sonra `data` klasöründeki `.pcap`, `.json`, `.csv` dosyalarını silin, sonra 5.3'ten başlayın |
@@ -351,7 +383,7 @@ Gerçek değerlendirme şunlarla yapılacak: 4 güvenlik modu × 3 ağ profili �
 
 ```
 docker compose ps                    # Hangi konteyner çalışıyor, hangisi bitti?
-docker compose logs attacker         # Saldırganın bütün logları
+docker compose logs attacker-a2      # A2 saldırganının bütün logları
 docker compose logs capture          # Yakalama konteynerinin logları
 docker compose logs --tail 20        # Bütün konteynerlerin son 20 satırı
 ```
@@ -366,18 +398,20 @@ docker compose logs --tail 20        # Bütün konteynerlerin son 20 satırı
 .
 ├── contracts/            Ortak sözleşmeler: herkes bu formatlara uyar
 │   ├── pcap_naming.md        pcap dosya adı kuralı
+│   ├── session.md            Oturum zaman çizelgesi ve metadata sözleşmesi
 │   ├── label_schema.json     Saldırı etiketi JSON şablonu
 │   ├── csv_schema.md         Öznitelik CSV sütunları
 │   └── decisions.md          Karar kaydı (tarih, karar, gerekçe)
 │
 ├── testbed/              İP1 – Test yatağı
-│   ├── docker-compose.yml    Bütün konteynerlerin tanımı
+│   ├── docker-compose.yml    Bütün konteynerlerin tanımı (bir oturum = bir pcap)
+│   ├── common/               Ortak kod: session.sh (metadata türetme) + coap_common.py
 │   ├── cf-server/            CoAP sunucusu (Californium/Java; Docker içinde derlenir)
 │   ├── server/               Eski aiocoap sunucusu (yalnızca referans)
 │   ├── secrets/              DTLS PSK (Git'e GİTMEZ, bkz. 5.2.1)
-│   ├── client/               Normal trafik üreten istemci
-│   ├── attacker/             Saldırı araçları 
-│   ├── capture/              Paket yakalama (tcpdump)
+│   ├── client/               Benign istemci (A2 ile aynı imaj)
+│   ├── attacker/             A2: ele geçirilmiş düğüm saldırganı (tehdit modeli: decisions.md)
+│   ├── capture/              Paket yakalama + oturum saati (tcpdump)
 │   └── data/                 Üretilen kayıtlar (Git'e GİTMEZ)
 │
 ├── pipeline/             İP3 – Öznitelik çıkarma ve model 

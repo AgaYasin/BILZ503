@@ -1,0 +1,59 @@
+#!/bin/sh
+# Oturum sözleşmesinin (contracts/session.md) TEK uygulama noktası.
+# Bütün konteynerler bu betikle başlar: sabitleri zorlar, metadata'yı doğrular,
+# SESSION_ID ve dosya adlarını türetir, sonra asıl komutu exec eder.
+set -eu
+
+die() { echo "OTURUM HATASI: $*" >&2; exit 64; }
+
+# --- Sabit parametreler: ortamdan değiştirilemez -----------------------------
+C_SESSION_DURATION_S=120
+C_ATTACK_START_OFFSET_S=30
+C_ATTACK_DURATION_S=90
+C_WINDOW_S=1.0
+
+for v in SESSION_DURATION_S ATTACK_START_OFFSET_S ATTACK_DURATION_S WINDOW_S; do
+    eval "given=\${$v:-}"
+    eval "fixed=\$C_$v"
+    if [ -n "$given" ] && [ "$given" != "$fixed" ]; then
+        die "$v=$given sozlesmeyle celisiyor (sabit: $fixed, bkz. contracts/session.md)"
+    fi
+    eval "$v=\$fixed"
+done
+[ $((ATTACK_START_OFFSET_S + ATTACK_DURATION_S)) -le "$SESSION_DURATION_S" ] \
+    || die "ATTACK_START_OFFSET_S + ATTACK_DURATION_S > SESSION_DURATION_S"
+
+# --- Oturum metadata'sı: ayrı değişkenler, tutarlılık kontrolü ---------------
+MODE=${MODE:-}
+COOKIE=${COOKIE:-}
+PROFILE=${PROFILE:-}
+REP=${REP:-}
+
+case "$MODE" in
+    nosec)
+        [ -z "$COOKIE" ] || die "MODE=nosec iken COOKIE bos olmali (verilen: '$COOKIE')"
+        MODE_TAG=nosec; SERVER_PORT=5683; COAP_SCHEME=coap ;;
+    dtls)
+        case "$COOKIE" in
+            on|off) ;;
+            *) die "MODE=dtls iken COOKIE on|off olmali (verilen: '$COOKIE')" ;;
+        esac
+        MODE_TAG="dtls-cookie-$COOKIE"; SERVER_PORT=5684; COAP_SCHEME=coaps ;;
+    *)  die "MODE nosec|dtls olmali (verilen: '$MODE')" ;;
+esac
+case "$PROFILE" in p1|p2|p3) ;; *) die "PROFILE p1|p2|p3 olmali (verilen: '$PROFILE')" ;; esac
+case "$REP" in r1|r2|r3|r4|r5) ;; *) die "REP r1..r5 olmali (verilen: '$REP')" ;; esac
+
+# --- Türetilenler: SESSION_ID ve dosya adları yalnızca burada oluşur ----------
+SESSION_ID="${MODE_TAG}_${PROFILE}_${REP}"
+PCAP_FILE="/data/pcap_${SESSION_ID}.pcap"
+LABELS_FILE="/data/labels_${SESSION_ID}.json"
+SESSION_FILE="/data/session_${SESSION_ID}.json"
+FEATURES_FILE="/data/features_${SESSION_ID}.csv"
+
+export SESSION_DURATION_S ATTACK_START_OFFSET_S ATTACK_DURATION_S WINDOW_S \
+       MODE COOKIE PROFILE REP MODE_TAG SERVER_PORT COAP_SCHEME \
+       SESSION_ID PCAP_FILE LABELS_FILE SESSION_FILE FEATURES_FILE
+
+[ $# -gt 0 ] || die "calistirilacak komut verilmedi"
+exec "$@"

@@ -1,60 +1,109 @@
+# Bir oturum = bir pcap. Oturum metadata'sı ayrı değişkenlerle verilir
+# (contracts/session.md); SESSION_ID ve dosya adlarını common/session.sh türetir.
+#
+#   docker compose up --build --abort-on-container-exit --exit-code-from capture
+#   MODE=dtls COOKIE=on docker compose up --build --abort-on-container-exit --exit-code-from capture
+#   (PowerShell: $env:MODE="dtls"; $env:COOKIE="on"; docker compose up ...)
+#
+# Oturumu yakalama konteyneri yönetir: SESSION_DURATION_S dolunca çıkar, diğerleri durur.
+
+x-session-env: &session-env
+  MODE: ${MODE:-nosec}
+  COOKIE: ${COOKIE:-}
+  PROFILE: ${PROFILE:-p1}
+  REP: ${REP:-r1}
+
 services:
   coap-server:
     # Californium (Java) sunucu; karar: contracts/decisions.md (DTLS spike)
     build: ./cf-server
+    image: testbed-coap-server
     container_name: coap-server
-    environment:
-      - MODE=nosec
+    entrypoint: ["sh", "/session/session.sh"]
+    command: ["java", "-cp", "app.jar:lib/*", "testbed.CoapTestServer"]
+    environment: *session-env
+    volumes:
+      - ./common:/session:ro
+    secrets: [dtls_psk]
     networks:
       iot_net:
         ipv4_address: 172.28.0.10
 
   capture:
     build: ./capture
+    image: testbed-capture
     container_name: capture
     depends_on: [coap-server]
     network_mode: "service:coap-server"
     cap_add: ["NET_RAW", "NET_ADMIN"]
+    entrypoint: ["sh", "/session/session.sh"]
+    command: ["sh", "/capture.sh"]
+    environment: *session-env
     volumes:
+      - ./common:/session:ro
       - ./data:/data
-    # -B 65536: 64 MiB çekirdek tamponu. -U (paket başına diske yazma) yok: Windows/macOS
-    # bind mount'unda yavaş ve ~%20 paket düşürüyordu. exec: tcpdump PID 1 olsun ki
-    # SIGTERM'i doğrudan alıp tamponu boşaltsın.
-    command: ["sh", "-c", "sleep 3 && exec tcpdump -i eth0 -B 65536 -w /data/pcap_nosec_p1_r1.pcap 'udp port 5683'"]
 
   benign-client:
-    build: ./client
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    image: testbed-iot-node
     container_name: benign-client
-    depends_on: [coap-server]
+    depends_on: [coap-server, capture]
+    entrypoint: ["sh", "/session/session.sh"]
+    command: ["python", "-u", "benign_client.py"]
     environment:
-      - COAP_SERVER=coap-server
+      <<: *session-env
+      COAP_SERVER: coap-server
+    volumes:
+      - ./common:/session:ro
+    secrets: [dtls_psk]
     networks:
       iot_net:
         ipv4_address: 172.28.0.20
 
-  attacker:
-    build: ./attacker
-    container_name: attacker
-    depends_on: [coap-server]
+  # A2: ele geçirilmiş meşru düğüm. Benign istemciyle AYNI imaj ve AYNI PSK.
+  # A1 (dış saldırgan, secret YOK) ayrı bir servis olacak; iterasyon 2 kapsamında değil.
+  attacker-a2:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    image: testbed-iot-node
+    container_name: attacker-a2
+    depends_on: [coap-server, capture]
+    entrypoint: ["sh", "/session/session.sh"]
+    command: ["python", "-u", "attacker_a2.py"]
     environment:
-      - COAP_SERVER=coap-server
-      - SESSION_ID=nosec_p1_r1
-      - DURATION=45
+      <<: *session-env
+      COAP_SERVER: coap-server
+      RESP_BYTES: "1024"
+      CONCURRENCY: "8"
+      ATTACK_RATE_PER_S: "150"
     volumes:
+      - ./common:/session:ro
       - ./data:/data
+    secrets: [dtls_psk]
     networks:
       iot_net:
         ipv4_address: 172.28.0.30
 
   pipeline:
     build: ../pipeline
+    image: testbed-pipeline
     profiles: ["analysis"]
     network_mode: "none"
-    environment:
-      - SESSION_ID=nosec_p1_r1
-      - WINDOW=1.0
+    entrypoint: ["sh", "/session/session.sh"]
+    command: ["python", "-u", "extract_and_train.py"]
+    environment: *session-env
     volumes:
+      - ./common:/session:ro
       - ./data:/data
+
+# PSK repoda değil; README 5.2.1 ile oluşturulur. NoSec oturumlarında da dosya
+# bulunmalı (Compose secret dosyasını her zaman bağlar), ama yalnızca dtls'te okunur.
+secrets:
+  dtls_psk:
+    file: ./secrets/dtls_psk
 
 networks:
   iot_net:

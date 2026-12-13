@@ -1,0 +1,6 @@
+# testbed/ kökünü bağlam olarak kullanan imajlar (istemci/A2) için.
+# secrets/ ASLA imaja girmemeli; data/ yüzlerce MB pcap içerir.
+data/
+secrets/
+**/__pycache__/
+cf-server/target/

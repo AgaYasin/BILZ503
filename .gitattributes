@@ -1,0 +1,3 @@
+# Konteynerde çalışan betikler LF olmalı (Windows klonlarında CRLF olursa sh bozulur)
+*.sh text eol=lf
+Dockerfile text eol=lf

@@ -1,11 +1,15 @@
-{
-  "session_id": "nosec_p1_r1",
-  "mode": "nosec",
-  "profile": "p1",
-  "repetition": "r1",
-  "attacker_mac": "02:42:ac:11:00:06",
-  "attack_class": "amplification",
-  "intensity": "high",
-  "start_ts": 1730200001.482,
-  "end_ts": 1730200014.905
-}
+[
+  {
+    "session_id": "dtls-cookie-on_p1_r1",
+    "mode": "dtls-cookie-on",
+    "profile": "p1",
+    "repetition": "r1",
+    "threat_model": "A2",
+    "attacker_mac": "02:42:ac:11:00:06",
+    "attack_class": "amplification",
+    "intensity": "high",
+    "session_start_ts": 1730200000.0,
+    "start_ts": 1730200030.004,
+    "end_ts": 1730200120.002
+  }
+]
