@@ -1,0 +1,143 @@
+package testbed;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
+import java.util.HexFormat;
+import java.util.List;
+
+import org.eclipse.californium.core.CoapResource;
+import org.eclipse.californium.core.CoapServer;
+import org.eclipse.californium.core.coap.CoAP.ResponseCode;
+import org.eclipse.californium.core.config.CoapConfig;
+import org.eclipse.californium.core.network.CoapEndpoint;
+import org.eclipse.californium.core.server.resources.CoapExchange;
+import org.eclipse.californium.elements.config.Configuration;
+import org.eclipse.californium.scandium.DTLSConnector;
+import org.eclipse.californium.scandium.config.DtlsConfig;
+import org.eclipse.californium.scandium.config.DtlsConfig.DtlsRole;
+import org.eclipse.californium.scandium.config.DtlsConnectorConfig;
+import org.eclipse.californium.scandium.dtls.cipher.CipherSuite;
+import org.eclipse.californium.scandium.dtls.pskstore.AdvancedSinglePskStore;
+
+/**
+ * Test yatağının CoAP sunucusu (Californium). Bir IoT cihazını temsil eder.
+ *
+ * Ortam değişkenleri:
+ *   MODE   = nosec (varsayılan, UDP 5683) | dtls (UDP 5684, PSK)
+ *   COOKIE = on (varsayılan) | off  -- yalnızca dtls: HelloVerifyRequest
+ *   PSK_FILE = /run/secrets/dtls_psk (varsayılan) -- yalnızca dtls
+ *
+ * Kaynaklar, eski aiocoap sunucusuyla (server/coap_server.py) birebir aynı
+ * davranır ki modlar arası tek değişken güvenlik katmanı olsun:
+ *   /time         küçük yanıt (normal trafik), Python isoformat() biçimi
+ *   /large?n=N    N bayt 'A' (amplifikasyon hedefi), varsayılan 256, üst sınır 4096
+ */
+public class CoapTestServer {
+
+    static {
+        CoapConfig.register();
+        DtlsConfig.register();
+    }
+
+    private static final String PSK_IDENTITY = "client1";
+    /** Python datetime.isoformat() ile aynı: mikro saniye, 26 karakter. */
+    private static final DateTimeFormatter ISO_MICROS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS");
+
+    static class TimeResource extends CoapResource {
+        TimeResource() { super("time"); }
+
+        @Override
+        public void handleGET(CoapExchange exchange) {
+            // byte[] sürümü: String sürümü Content-Format ekler, aiocoap eklemiyor
+            exchange.respond(ResponseCode.CONTENT,
+                    LocalDateTime.now().format(ISO_MICROS).getBytes(StandardCharsets.US_ASCII));
+        }
+    }
+
+    static class LargeResource extends CoapResource {
+        LargeResource() { super("large"); }
+
+        @Override
+        public void handleGET(CoapExchange exchange) {
+            int n = 256;
+            for (String q : exchange.getRequestOptions().getUriQuery()) {
+                if (q.startsWith("n=")) {
+                    try {
+                        n = Math.min(Integer.parseInt(q.substring(2)), 4096);
+                    } catch (NumberFormatException ignored) {
+                        // aiocoap sunucusu gibi: geçersizse varsayılan kalır
+                    }
+                }
+            }
+            byte[] payload = new byte[Math.max(n, 0)];
+            Arrays.fill(payload, (byte) 'A');
+            exchange.respond(ResponseCode.CONTENT, payload);
+        }
+    }
+
+    static byte[] loadPsk() {
+        Path path = Path.of(System.getenv().getOrDefault("PSK_FILE", "/run/secrets/dtls_psk"));
+        try {
+            // Dosyada onaltılık metin var; anahtar onun çözülmüş hali. 16 bayt,
+            // çünkü aiocoap istemcisindeki tinydtls daha uzununu kabul etmiyor.
+            byte[] psk = HexFormat.of().parseHex(Files.readString(path, StandardCharsets.US_ASCII).strip());
+            if (psk.length != 16) {
+                throw new IllegalStateException("PSK 16 bayt (32 hex karakter) olmali, " + psk.length + " bayt: " + path);
+            }
+            return psk;
+        } catch (IOException e) {
+            throw new IllegalStateException("PSK dosyasi okunamadi: " + path + " (README: DTLS PSK adimi)", e);
+        }
+    }
+
+    public static void main(String[] args) {
+        String mode = System.getenv().getOrDefault("MODE", "nosec").toLowerCase();
+
+        Configuration cfg = Configuration.createStandardWithoutFile();
+        // aiocoap 1024 baytlık blok kullanıyor; Californium varsayılanı 512.
+        // Eşitlemezsek /large yanıtları farklı parçalanır ve trafik şekli değişir.
+        cfg.set(CoapConfig.MAX_MESSAGE_SIZE, 1024);
+        cfg.set(CoapConfig.PREFERRED_BLOCK_SIZE, 1024);
+
+        CoapEndpoint endpoint;
+        String info;
+        switch (mode) {
+            case "nosec" -> {
+                endpoint = new CoapEndpoint.Builder()
+                        .setConfiguration(cfg)
+                        .setInetSocketAddress(new InetSocketAddress(5683))
+                        .build();
+                info = "NoSec, 5683/udp";
+            }
+            case "dtls" -> {
+                boolean useHvr = !"off".equalsIgnoreCase(System.getenv().getOrDefault("COOKIE", "on"));
+                cfg.set(DtlsConfig.DTLS_ROLE, DtlsRole.SERVER_ONLY);
+                cfg.set(DtlsConfig.DTLS_USE_HELLO_VERIFY_REQUEST, useHvr);
+                // tinydtls (aiocoap istemcisi) yalnızca bu PSK suite'ini konuşuyor
+                cfg.set(DtlsConfig.DTLS_CIPHER_SUITES, List.of(CipherSuite.TLS_PSK_WITH_AES_128_CCM_8));
+                DtlsConnectorConfig dtls = DtlsConnectorConfig.builder(cfg)
+                        .setAddress(new InetSocketAddress(5684))
+                        .setAdvancedPskStore(new AdvancedSinglePskStore(PSK_IDENTITY, loadPsk()))
+                        .build();
+                endpoint = new CoapEndpoint.Builder()
+                        .setConfiguration(cfg)
+                        .setConnector(new DTLSConnector(dtls))
+                        .build();
+                info = "DTLS PSK, 5684/udp, cookie=" + (useHvr ? "on" : "off");
+            }
+            default -> throw new IllegalArgumentException("Bilinmeyen MODE: " + mode + " (nosec | dtls)");
+        }
+
+        CoapServer server = new CoapServer(cfg);
+        server.addEndpoint(endpoint);
+        server.add(new TimeResource(), new LargeResource());
+        server.start();
+        System.out.println("CoAP sunucusu hazir (Californium, " + info + ")");
+    }
+}

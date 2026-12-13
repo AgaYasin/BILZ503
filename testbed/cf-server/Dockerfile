@@ -9,6 +9,6 @@ RUN mvn -q -B package -DskipTests && mvn -q -B dependency:copy-dependencies -Dou
 # Aşama 2: çalışma
 FROM eclipse-temurin:17-jre
 WORKDIR /app
-COPY --from=build /src/target/cf-dtls-spike-0.1.jar app.jar
+COPY --from=build /src/target/cf-server-0.1.jar app.jar
 COPY --from=build /src/target/lib ./lib
-CMD ["java", "-cp", "app.jar:lib/*", "spike.DtlsSpikeServer"]
+CMD ["java", "-cp", "app.jar:lib/*", "testbed.CoapTestServer"]

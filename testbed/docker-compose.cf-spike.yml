@@ -14,6 +14,7 @@ services:
     image: testbed-cf-spike-server
     container_name: cf-spike-server
     environment:
+      - MODE=dtls
       - COOKIE=${COOKIE:-on}
     networks:
       cf_spike_net:

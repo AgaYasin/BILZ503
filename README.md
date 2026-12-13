@@ -372,7 +372,9 @@ docker compose logs --tail 20        # Bütün konteynerlerin son 20 satırı
 │
 ├── testbed/              İP1 – Test yatağı
 │   ├── docker-compose.yml    Bütün konteynerlerin tanımı
-│   ├── server/               CoAP sunucusu
+│   ├── cf-server/            CoAP sunucusu (Californium/Java; Docker içinde derlenir)
+│   ├── server/               Eski aiocoap sunucusu (yalnızca referans)
+│   ├── secrets/              DTLS PSK (Git'e GİTMEZ, bkz. 5.2.1)
 │   ├── client/               Normal trafik üreten istemci
 │   ├── attacker/             Saldırı araçları 
 │   ├── capture/              Paket yakalama (tcpdump)

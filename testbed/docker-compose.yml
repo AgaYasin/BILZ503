@@ -1,7 +1,10 @@
 services:
   coap-server:
-    build: ./server
+    # Californium (Java) sunucu; karar: contracts/decisions.md (DTLS spike)
+    build: ./cf-server
     container_name: coap-server
+    environment:
+      - MODE=nosec
     networks:
       iot_net:
         ipv4_address: 172.28.0.10
@@ -14,7 +17,10 @@ services:
     cap_add: ["NET_RAW", "NET_ADMIN"]
     volumes:
       - ./data:/data
-    command: ["sh", "-c", "sleep 3 && tcpdump -i eth0 -U -w /data/pcap_nosec_p1_r1.pcap 'udp port 5683'"]
+    # -B 65536: 64 MiB çekirdek tamponu. -U (paket başına diske yazma) yok: Windows/macOS
+    # bind mount'unda yavaş ve ~%20 paket düşürüyordu. exec: tcpdump PID 1 olsun ki
+    # SIGTERM'i doğrudan alıp tamponu boşaltsın.
+    command: ["sh", "-c", "sleep 3 && exec tcpdump -i eth0 -B 65536 -w /data/pcap_nosec_p1_r1.pcap 'udp port 5683'"]
 
   benign-client:
     build: ./client
