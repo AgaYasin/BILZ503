@@ -33,6 +33,7 @@ Değişken parametreler ayrı ortam değişkenleri olarak verilir. Hiçbir bile�
 
 | Değişken | Değerler | Varsayılan |
 |---|---|---|
+| `ATTACK` | `amplification` \| `fuzzing` | `amplification` |
 | `MODE` | `nosec` \| `dtls` | `nosec` |
 | `COOKIE` | `MODE=nosec` iken boş; `MODE=dtls` iken `on` \| `off` (zorunlu) | boş |
 | `PROFILE` | `p1` \| `p2` \| `p3` (anlamı henüz tanımlanmadı, şimdilik yalnızca metadata) | `p1` |
@@ -41,8 +42,10 @@ Değişken parametreler ayrı ortam değişkenleri olarak verilir. Hiçbir bile�
 `session.sh` bunlardan aşağıdakileri **tek bir yerde** türetir:
 
 - `MODE_TAG` = `nosec` | `dtls-cookie-on` | `dtls-cookie-off`
-- `SESSION_ID` = `<MODE_TAG>_<PROFILE>_<REP>`
+- `SESSION_ID` = `<ATTACK>_<MODE_TAG>_<PROFILE>_<REP>`
 - `SERVER_PORT` = 5683 (nosec) | 5684 (dtls), `COAP_SCHEME` = `coap` | `coaps`
 - `PCAP_FILE`, `LABELS_FILE`, `SESSION_FILE`, `FEATURES_FILE` (`/data/...`)
+
+`ATTACK` oturum kimliğinin ilk alanıdır, çünkü aynı `mod+profil+rep`'te iki farklı saldırı (amplifikasyon ve fuzzing) ayrı dosyalara yazılmalı — leave-one-attack-out değerlendirmesi için gerekli. `labels_*.json`'daki `attack_class` alanı `ATTACK` ile tutarlı olmak zorundadır.
 
 `SERVER_PORT` pipeline'da yalnızca yön/rol ayrımında kullanılır, özniteliklere girmez.

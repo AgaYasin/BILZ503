@@ -8,6 +8,7 @@
 # Oturumu yakalama konteyneri yönetir: SESSION_DURATION_S dolunca çıkar, diğerleri durur.
 
 x-session-env: &session-env
+  ATTACK: ${ATTACK:-amplification}
   MODE: ${MODE:-nosec}
   COOKIE: ${COOKIE:-}
   PROFILE: ${PROFILE:-p1}

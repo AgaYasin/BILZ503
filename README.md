@@ -198,7 +198,11 @@ docker run --rm -v "${PWD}/secrets:/s" alpine:3.20 sh -c 'head -c 16 /dev/urando
 
 ### 5.3 Bir oturum çalıştırma
 
-Her çalıştırma **bir oturum** üretir: bir güvenlik modunda, sabit bir zaman çizelgesiyle (120 sn) tek bir pcap. Oturumun hangi mod olduğu ortam değişkenleriyle seçilir; dosya adları bunlardan otomatik türetilir (bkz. [contracts/session.md](contracts/session.md)). Elle dosya adı yazmayın.
+Her çalıştırma **bir oturum** üretir: bir saldırı sınıfı × bir güvenlik modunda, sabit bir zaman çizelgesiyle (120 sn) tek bir pcap. Oturum ortam değişkenleriyle seçilir; dosya adları bunlardan otomatik türetilir (bkz. [contracts/session.md](contracts/session.md)). Elle dosya adı yazmayın.
+
+Saldırı sınıfı `ATTACK` ile seçilir:
+- `amplification` (varsayılan): hacimsel flood. Sinyal paket/bayt hacminde (A-öznitelikleri).
+- `fuzzing`: benign hızında, option yapısı bozuk CoAP istekleri. Sinyal option yapısında (B-öznitelikleri); yalnızca şifresiz modda (NoSec) görünür.
 
 Oturumu **yakalama konteyneri yönetir**: 120 saniye dolunca kendisi çıkar, `--exit-code-from capture` sayesinde diğer konteynerler de durur.
 
@@ -222,9 +226,20 @@ MODE=dtls COOKIE=on docker compose up --build --abort-on-container-exit --exit-c
 $env:MODE="dtls"; $env:COOKIE="on"; docker compose up --build --abort-on-container-exit --exit-code-from capture
 ```
 
-> PowerShell'de değişkenler oturum boyunca kalır. NoSec'e dönmek için yeni bir terminal açın ya da `Remove-Item Env:MODE,Env:COOKIE` çalıştırın.
+**Fuzzing oturumu:** komutun başına `ATTACK=fuzzing` ekleyin, örn:
 
-`COOKIE` yalnızca `MODE=dtls` ile verilir: `on` (HelloVerifyRequest açık) veya `off` (kapalı). `MODE=nosec` iken `COOKIE` verilmemeli; verirseniz oturum **hata vererek kapanır** (bu kasıtlı: tutarsız metadata'yı en baştan engeller).
+```
+# macOS / Linux
+ATTACK=fuzzing docker compose up --build --abort-on-container-exit --exit-code-from capture
+ATTACK=fuzzing MODE=dtls COOKIE=on docker compose up --build --abort-on-container-exit --exit-code-from capture
+
+# Windows (PowerShell)
+$env:ATTACK="fuzzing"; docker compose up --build --abort-on-container-exit --exit-code-from capture
+```
+
+> PowerShell'de değişkenler oturum boyunca kalır. Varsayılana dönmek için yeni bir terminal açın ya da `Remove-Item Env:ATTACK,Env:MODE,Env:COOKIE` çalıştırın.
+
+`COOKIE` yalnızca `MODE=dtls` ile verilir: `on` (HelloVerifyRequest açık) veya `off` (kapalı). `MODE=nosec` iken `COOKIE` verilmemeli; verirseniz oturum **hata vererek kapanır** (bu kasıtlı: tutarsız metadata'yı en baştan engeller). Analizi oturumla **aynı** `ATTACK`/`MODE`/`COOKIE` ile çalıştırın; pipeline hangi pcap'i okuyacağını bu değişkenlerden bulur.
 
 **Ne kadar sürer?** İlk çalıştırma imaj kurulumuyla 3-8 dakika (Java sunucu ve tinydtls derlenir). Sonraki çalıştırmalarda oturumun kendisi **yaklaşık 2 dakika** (120 sn + kurulum/kapanış).
 

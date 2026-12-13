@@ -26,6 +26,7 @@ COOKIE_JSON=null; [ -n "$COOKIE" ] && COOKIE_JSON="\"$COOKIE\""
 cat > "$SESSION_FILE.tmp" <<JSON
 {
   "session_id": "$SESSION_ID",
+  "attack": "$ATTACK",
   "mode": "$MODE",
   "cookie": $COOKIE_JSON,
   "mode_tag": "$MODE_TAG",

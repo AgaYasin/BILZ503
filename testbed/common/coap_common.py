@@ -99,3 +99,50 @@ async def wait_for_session(timeout=60):
                 return sess
         await asyncio.sleep(0.2)
     sys.exit(f"Oturum dosyasi {timeout} sn icinde gelmedi: {path}")
+
+
+async def run_a2(attack_factory, attack_class):
+    """A2 iki-faz iskeleti (amplifikasyon ve fuzzing ORTAK kullanır), böylece
+    benign faz iki saldırıda birebir aynı olur. attack_factory(ctx, clock) ->
+    saldırı fazında koşacak task listesi döndürür; süre dolunca iptal edilirler.
+    attack_class etiket JSON'una yazılır ve ATTACK ile tutarlı olmalıdır.
+    """
+    offset = int(env("ATTACK_START_OFFSET_S"))
+    duration = int(env("ATTACK_DURATION_S"))
+    assert attack_class == env("ATTACK"), (attack_class, env("ATTACK"))
+
+    sess = await wait_for_session()
+    attack_start = sess["start_ts"] + offset
+    attack_end = attack_start + duration
+    ctx = await make_context()
+    mac = my_mac()
+
+    print(f"A2 benign faz: mac={mac}, {offset} sn normal trafik ({attack_class} oturumu)", flush=True)
+    await benign_loop(ctx, until=attack_start, tag="[A2 benign] ")
+    await asyncio.sleep(max(0.0, attack_start - time.time()))
+
+    real_start = time.time()
+    clock = asyncio.get_running_loop().time
+    tasks = attack_factory(ctx, clock)
+    await asyncio.sleep(max(0.0, attack_end - time.time()))   # kesin durak
+    for t in tasks:
+        t.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    real_end = time.time()
+
+    rec = [{
+        "session_id": env("SESSION_ID"), "mode": env("MODE_TAG"),
+        "profile": env("PROFILE"), "repetition": env("REP"),
+        "threat_model": "A2", "attacker_mac": mac,
+        "attack_class": attack_class, "intensity": "high" if attack_class == "amplification" else "low",
+        "session_start_ts": sess["start_ts"],
+        "start_ts": round(real_start, 3), "end_ts": round(real_end, 3),
+    }]
+    out = pathlib.Path(env("LABELS_FILE"))
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rec, indent=2))
+    tmp.replace(out)
+    print(f"A2 saldiri bitti ({attack_class}), etiket yazildi: {out.name}", flush=True)
+
+    # Çıkma: oturumu yakalama konteyneri bitirir (--exit-code-from capture)
+    await asyncio.Event().wait()
