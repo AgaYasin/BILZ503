@@ -1,11 +1,11 @@
 """DTLS spike istemcisi: birkaç CoAPS GET atar, sonucu basar ve çıkar.
 
-Çıkış kodu 0 = tüm istekler 'dtls-ok' ile döndü.
+Çıkış kodu 0 = tüm istekler 2.05 Content ile döndü.
 """
 import asyncio
 import os
 import sys
-from aiocoap import Context, Message, GET
+from aiocoap import Context, Message, GET, CONTENT
 
 SERVER = os.environ.get("COAP_SERVER", "coap-server")
 REQUESTS = int(os.environ.get("REQUESTS", "5"))
@@ -46,7 +46,7 @@ async def main():
             req = Message(code=GET, uri=f"coaps://{SERVER}/time")
             resp = await asyncio.wait_for(ctx.request(req).response, timeout=10)
             print(f"[{i}] {resp.code} {resp.payload!r}", flush=True)
-            ok += resp.payload == b"dtls-ok"
+            ok += resp.code == CONTENT
         except Exception as e:
             print(f"[{i}] HATA: {type(e).__name__}: {e}", flush=True)
         await asyncio.sleep(1)
