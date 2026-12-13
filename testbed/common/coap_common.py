@@ -17,10 +17,11 @@ from aiocoap.numbers.optionnumbers import OptionNumber
 DEFAULT_PORTS = {"coap": 5683, "coaps": 5684}
 PSK_IDENTITY = b"client1"
 
-# Benign istek boyutu varyansı: HEDEF option-kodlama uzunluğu bu aralıktan çekilir.
-# Alt sınır, fuzz anomalileri + taban option'lardan (GET /time ~17 + anomali ~10)
-# büyük olmalı ki hem benign hem fuzz AYNI hedefe pad edebilsin (bkz. time_request).
-SIZE_MIN, SIZE_MAX = 30, 90
+# Benign istek boyutu varyansı: HEDEF option-kodlama uzunluğu (len(opt.encode()))
+# bu aralıktan çekilir. Alt sınır, en büyük fuzz varyantının taban option boyutu
+# (~27) + Uri-Query TLV (2) + uzatılmış-uzunluk eşiği (13) üstünde olmalı ki pad
+# değeri HER varyantta ≥13 kalsın (doğrusal rejim; bkz. time_request).
+SIZE_MIN, SIZE_MAX = 50, 110
 
 
 def env(name):
@@ -53,22 +54,22 @@ def _build_time(extra_options, qval):
 
 
 def time_request(extra_options=()):
-    """GET /time; benign istemci ve A2 fuzz'ı ORTAK kullanır. İstek, geçerli bir
-    Uri-Query dolgusuyla TAM bir hedef option-kodlama uzunluğuna (U(SIZE_MIN,SIZE_MAX))
-    getirilir. Hedef anomaliden BAĞIMSIZ olduğu için benign ve fuzz'ın final boyut
-    dağılımı AYNIDIR; A-uzayında (boyut) ayırt edilemezler, tek fark option yapısında
-    (B). Anomaliler elective olduğundan sunucu benign gibi 2.05 döndürür -> yanıt
-    boyutu da eşleşir."""
+    """GET /time; benign istemci ve A2 fuzz'ı ORTAK kullanır. İstek, tek bir
+    Uri-Query dolgusuyla TAM hedef option-kodlama uzunluğuna (U(SIZE_MIN,SIZE_MAX))
+    getirilir. Pad DOĞRUSALDIR: Uri-Query değeri HER ZAMAN uzatılmış-uzunluk
+    rejiminde (≥13 bayt) tutulur, böylece +1 değer baytı = +1 kodlama baytı; 12→13
+    sınır sıçraması YOK. Hedef anomaliden BAĞIMSIZ -> benign ve fuzz'ın final boyut
+    dağılımı AYNI (ortalama VE varyans). Tek sistematik fark option yapısında (B).
+    Anomaliler elective olduğundan sunucu benign gibi 2.05 döndürür -> yanıt da eşli.
+    Uri-Query başlığı 1 bayt (delta ≤15 küçük) + 1 ext-uzunluk baytı = 2 sabit."""
     target = random.randint(SIZE_MIN, SIZE_MAX)
     base = len(_build_time(extra_options, 0).opt.encode())
-    vlen = max(0, target - base - 1)              # 1 ≈ Uri-Query TLV başlık baytı
+    vlen = target - base - 2                       # 2 = Uri-Query TLV (başlık + ext-uzunluk)
+    assert vlen >= 13, (target, base, vlen)        # doğrusal rejim garantisi (SIZE_MIN yeterli)
     m = _build_time(extra_options, vlen)
-    # TLV uzatılmış-uzunluk sınırı ±1 bayt sapabilir; tam hedefe çek.
-    for _ in range(4):
-        cur = len(m.opt.encode())
-        if cur == target or vlen <= 0:
-            break
-        vlen += 1 if cur < target else -1
+    cur = len(m.opt.encode())
+    if cur != target:                              # beklenmedik TLV etkisi: tek doğrusal düzeltme
+        vlen += target - cur
         m = _build_time(extra_options, vlen)
     return m
 

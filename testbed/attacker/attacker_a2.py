@@ -63,10 +63,16 @@ def amplification_factory(ctx, clock):
 
 def fuzz_options(i):
     """i. varyantın option-yapı anomalileri (liste). Hepsi ELECTIVE (çift numara)
-    ve KÜÇÜK: sunucu bunları tolere edip benign gibi 2.05 döndürür (yanıt boyutu da
-    eşleşsin), ama option YAPISI benign'den sapar (B görür). Kritik/badlen-hata
-    üreten anomali kullanılmaz; yoksa sunucu 4.02 döner ve yanıt boyutu benign'den
-    ayrışıp A'ya sızardı. Boyut telafisi time_request'te yapılır."""
+    ve sunucunun KABUL ettiği (benign gibi 2.05 döndürdüğü) anomaliler: bilinmeyen
+    elective option (RFC 7252: elective bilinmeyen MUTLAKA yok sayılır) ve tekil
+    option tekrarı. Böylece YANIT da benign'le aynı boyutta kalır; tek sistematik
+    fark option YAPISINDA (B). Boyut telafisi time_request'te yapılır.
+
+    NOT (iterasyon 5 bulgusu): Sunucunun REDDETTİĞİ anomaliler (ör. ETAG'ı 9 bayt
+    yapmak -> 4.02 Bad Option) daha büyük bir yanıt üretir ve bu, şifreleme altında
+    bile yanıt-boyutu yan-kanalından A'ya sızar. Bu yüzden 'gerçekten metadata-eşli'
+    semantik saldırı, sunucunun kabul ettiği anomalilerle sınırlıdır; badlen/kritik
+    reddi AYRI (A-tespit edilebilir) bir sınıftır (bkz. decisions.md)."""
     kind = i % 5
     if kind == 0:
         # Bilinmeyen ELECTIVE option (çift numara = elective), 2 baytlık opak değer
@@ -76,8 +82,8 @@ def fuzz_options(i):
         return [OptionNumber.CONTENT_FORMAT.create_option(value=0),
                 OptionNumber.CONTENT_FORMAT.create_option(value=0)]
     elif kind == 2:
-        # Tanıma aykırı uzunluk ama KÜÇÜK: ETAG (elective, 1-8 bayt) 9 bayt -> badlen
-        return [OptionNumber.ETAG.create_option(value=b"\x01" * 9)]
+        # Bilinmeyen elective option yığını (yüksek unknown sayısı), her biri 1 bayt
+        return [OptionNumber(n).create_option(value=b"\x01") for n in (100, 102, 104, 106)]
     elif kind == 3:
         # Birkaç bilinmeyen elective option (yapı anomalisi, her biri 1 bayt)
         return [OptionNumber(n).create_option(value=b"\x01") for n in (70, 72, 74)]
@@ -101,7 +107,7 @@ async def fuzz_loop(ctx, clock):
         except asyncio.CancelledError:
             raise
         except Exception:
-            pass  # sunucunun reddi/zaman aşımı beklenen; saldırı sürer
+            pass  # beklenmeyen hata saldırıyı düşürmesin
         i += 1
         await asyncio.sleep(random.uniform(0.5, 2.0))
 
