@@ -1,0 +1,54 @@
+# DTLS spike: aiocoap + tinydtls ile PSK el sıkışması uçtan uca çalışıyor mu?
+# Ana docker-compose.yml'den (NoSec dikey dilimi) bağımsızdır.
+#
+#   docker compose -f docker-compose.dtls-spike.yml up --build --abort-on-container-exit --exit-code-from dtls-client
+#   docker compose -f docker-compose.dtls-spike.yml down
+#
+# Çıktı: data/pcap_spike.pcap
+services:
+  coap-server:
+    secrets: [dtls_psk]
+    build: ./server
+    image: testbed-dtls-spike-server
+    container_name: dtls-spike-server
+    command: ["python", "-u", "dtls_probe.py"]
+    environment:
+      - BIND_ADDR=172.29.0.10
+    networks:
+      spike_net:
+        ipv4_address: 172.29.0.10
+
+  capture:
+    build: ./capture
+    container_name: dtls-spike-capture
+    depends_on: [coap-server]
+    network_mode: "service:coap-server"
+    cap_add: ["NET_RAW", "NET_ADMIN"]
+    volumes:
+      - ./data:/data
+    command: ["sh", "-c", "sleep 2 && tcpdump -i eth0 -U -w /data/pcap_spike.pcap 'udp portrange 5683-5685'"]
+
+  dtls-client:
+    build: ./client
+    secrets: [dtls_psk]
+    container_name: dtls-spike-client
+    depends_on: [coap-server, capture]
+    command: ["python", "-u", "dtls_probe_client.py"]
+    environment:
+      - COAP_SERVER=coap-server
+      - REQUESTS=5
+    networks:
+      spike_net:
+        ipv4_address: 172.29.0.20
+
+# PSK repoda değil; README'deki 'DTLS PSK' adımıyla oluşturulur.
+secrets:
+  dtls_psk:
+    file: ./secrets/dtls_psk
+
+networks:
+  spike_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.0.0/16

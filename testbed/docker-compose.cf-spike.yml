@@ -1,0 +1,55 @@
+# DTLS spike, Californium yarısı: Scandium sunucu + mevcut aiocoap istemcisi.
+# Cookie (HelloVerifyRequest) COOKIE ortam değişkeniyle seçilir:
+#
+#   COOKIE=on  docker compose -f docker-compose.cf-spike.yml up --build --abort-on-container-exit --exit-code-from dtls-client
+#   COOKIE=off docker compose -f docker-compose.cf-spike.yml up --build --abort-on-container-exit --exit-code-from dtls-client
+#   docker compose -f docker-compose.cf-spike.yml down
+#
+# PowerShell'de: $env:COOKIE="off"; docker compose ...
+# Çıktı: data/pcap_cf_spike_cookie-<on|off>.pcap
+services:
+  coap-server:
+    secrets: [dtls_psk]
+    build: ./cf-server
+    image: testbed-cf-spike-server
+    container_name: cf-spike-server
+    environment:
+      - COOKIE=${COOKIE:-on}
+    networks:
+      cf_spike_net:
+        ipv4_address: 172.30.0.10
+
+  capture:
+    build: ./capture
+    container_name: cf-spike-capture
+    depends_on: [coap-server]
+    network_mode: "service:coap-server"
+    cap_add: ["NET_RAW", "NET_ADMIN"]
+    volumes:
+      - ./data:/data
+    command: ["sh", "-c", "sleep 2 && tcpdump -i eth0 -U -w /data/pcap_cf_spike_cookie-${COOKIE:-on}.pcap 'udp portrange 5683-5685'"]
+
+  dtls-client:
+    build: ./client
+    secrets: [dtls_psk]
+    container_name: cf-spike-client
+    depends_on: [coap-server, capture]
+    command: ["python", "-u", "dtls_probe_client.py"]
+    environment:
+      - COAP_SERVER=coap-server
+      - REQUESTS=5
+    networks:
+      cf_spike_net:
+        ipv4_address: 172.30.0.20
+
+# PSK repoda değil; README'deki 'DTLS PSK' adımıyla oluşturulur.
+secrets:
+  dtls_psk:
+    file: ./secrets/dtls_psk
+
+networks:
+  cf_spike_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/16

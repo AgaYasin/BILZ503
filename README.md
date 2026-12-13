@@ -183,6 +183,19 @@ ls -a data
 ✅ **Beklenen:** Hata yok, klasör var (içinde `.gitkeep` olabilir).
 ❌ **Klasör yoksa:** `mkdir data` ile oluşturun. Bu klasör olmadan paket kaydı yapılamaz.
 
+### 5.2.1 DTLS PSK (yalnızca DTLS modları için, bir kez)
+
+DTLS modlarında sunucu ile istemci ortak bir gizli anahtar (PSK) kullanır. Bu anahtar **repoda yoktur** (repo herkese açık). Herkes kendi bilgisayarında rastgele bir tane üretir; dosya `testbed/secrets/dtls_psk` olarak yazılır ve `.gitignore` sayesinde commit'e girmez. Konteynerler bu dosyayı Docker secret olarak `/run/secrets/dtls_psk` yolundan okur.
+
+Komut Windows, macOS ve Linux'ta aynıdır:
+
+```
+docker run --rm -v "${PWD}/secrets:/s" alpine:3.20 sh -c 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " \n" > /s/dtls_psk'
+```
+
+✅ **Beklenen:** `secrets/dtls_psk` dosyası oluşur, içinde 32 karakterlik onaltılık bir metin vardır (16 baytlık anahtar; aiocoap'ın DTLS kütüphanesi daha uzununu kabul etmez). `git status` bu dosyayı **göstermemelidir**.
+❌ **DTLS konteyneri `PSK dosyasi yok` diyerek kapanıyorsa:** Bu adım atlanmıştır.
+
 ### 5.3 Test yatağını başlatma
 
 ```
