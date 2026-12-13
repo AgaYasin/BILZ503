@@ -12,9 +12,15 @@ import sys
 import time
 
 from aiocoap import GET, Context, Message
+from aiocoap.numbers.optionnumbers import OptionNumber
 
 DEFAULT_PORTS = {"coap": 5683, "coaps": 5684}
 PSK_IDENTITY = b"client1"
+
+# Benign istek boyutu varyansı: HEDEF option-kodlama uzunluğu bu aralıktan çekilir.
+# Alt sınır, fuzz anomalileri + taban option'lardan (GET /time ~17 + anomali ~10)
+# büyük olmalı ki hem benign hem fuzz AYNI hedefe pad edebilsin (bkz. time_request).
+SIZE_MIN, SIZE_MAX = 30, 90
 
 
 def env(name):
@@ -35,6 +41,36 @@ assert DEFAULT_PORTS[SCHEME] == SERVER_PORT, (SCHEME, SERVER_PORT)
 
 def uri(path):
     return f"{SCHEME}://{SERVER}{path}"
+
+
+def _build_time(extra_options, qval):
+    m = Message(code=GET, uri=uri("/time"))
+    for o in extra_options:
+        m.opt.add_option(o)
+    if qval > 0:
+        m.opt.add_option(OptionNumber.URI_QUERY.create_option(value="x" * qval))
+    return m
+
+
+def time_request(extra_options=()):
+    """GET /time; benign istemci ve A2 fuzz'ı ORTAK kullanır. İstek, geçerli bir
+    Uri-Query dolgusuyla TAM bir hedef option-kodlama uzunluğuna (U(SIZE_MIN,SIZE_MAX))
+    getirilir. Hedef anomaliden BAĞIMSIZ olduğu için benign ve fuzz'ın final boyut
+    dağılımı AYNIDIR; A-uzayında (boyut) ayırt edilemezler, tek fark option yapısında
+    (B). Anomaliler elective olduğundan sunucu benign gibi 2.05 döndürür -> yanıt
+    boyutu da eşleşir."""
+    target = random.randint(SIZE_MIN, SIZE_MAX)
+    base = len(_build_time(extra_options, 0).opt.encode())
+    vlen = max(0, target - base - 1)              # 1 ≈ Uri-Query TLV başlık baytı
+    m = _build_time(extra_options, vlen)
+    # TLV uzatılmış-uzunluk sınırı ±1 bayt sapabilir; tam hedefe çek.
+    for _ in range(4):
+        cur = len(m.opt.encode())
+        if cur == target or vlen <= 0:
+            break
+        vlen += 1 if cur < target else -1
+        m = _build_time(extra_options, vlen)
+    return m
 
 
 def load_psk():
@@ -72,11 +108,11 @@ def my_mac():
 
 
 async def benign_loop(ctx, until=None, tag=""):
-    """Benign desen: periyodik GET /time, U(0.5, 2.0) sn aralık.
+    """Benign desen: GET /time, U(0.5, 2.0) sn aralık, boyut-çeşitli (time_request).
     until verilirse o ana kadar (epoch sn) çalışır, yoksa sonsuza kadar."""
     while until is None or time.time() < until:
         try:
-            req = Message(code=GET, uri=uri("/time"))
+            req = time_request()
             resp = await asyncio.wait_for(ctx.request(req).response, timeout=10)
             print(f"{tag}GET /time -> {resp.code}", flush=True)
         except Exception as e:  # ağ hatası oturumu düşürmesin

@@ -23,7 +23,7 @@ import aiocoap
 from aiocoap import GET, Message
 from aiocoap.numbers.optionnumbers import OptionNumber
 
-from coap_common import env, run_a2, uri
+from coap_common import env, run_a2, time_request, uri
 
 ATTACK = env("ATTACK")
 
@@ -61,49 +61,47 @@ def amplification_factory(ctx, clock):
     return [asyncio.create_task(amp_worker(ctx, clock, next_slot)) for _ in range(CONC)]
 
 
-def make_fuzz(i):
-    """i. varyant: GET /time üzerine KÜÇÜK (boyut-nötr) bir option-yapı anomalisi.
-    Sinyal hacimde/boyutta değil option yapısında olsun; tüm değerler birkaç bayt.
-    aiocoap bayt düzeyinde bozuk paket gönderemediğinden kütüphanenin ifade
-    edebildiği anomalilerde kalıyoruz (bkz. decisions.md). Hepsi Opaque/String
-    tipli option; Uint option'a bayt değer verilmez (encode int()'e çevirir)."""
-    m = Message(code=GET, uri=uri("/time"))
+def fuzz_options(i):
+    """i. varyantın option-yapı anomalileri (liste). Hepsi ELECTIVE (çift numara)
+    ve KÜÇÜK: sunucu bunları tolere edip benign gibi 2.05 döndürür (yanıt boyutu da
+    eşleşsin), ama option YAPISI benign'den sapar (B görür). Kritik/badlen-hata
+    üreten anomali kullanılmaz; yoksa sunucu 4.02 döner ve yanıt boyutu benign'den
+    ayrışıp A'ya sızardı. Boyut telafisi time_request'te yapılır."""
     kind = i % 5
     if kind == 0:
-        # Bilinmeyen KRİTİK option (tek numara = kritik), 2 baytlık opak değer
-        m.opt.add_option(OptionNumber(99).create_option(value=b"\x01\x02"))
+        # Bilinmeyen ELECTIVE option (çift numara = elective), 2 baytlık opak değer
+        return [OptionNumber(100).create_option(value=b"\x01\x02")]
     elif kind == 1:
-        # Tekil olması gereken option'ın tekrarı (iki URI_HOST, kısa değer)
-        m.opt.add_option(OptionNumber.URI_HOST.create_option(value="a"))
-        m.opt.add_option(OptionNumber.URI_HOST.create_option(value="b"))
+        # Tekil olması gereken option'ın tekrarı (iki CONTENT_FORMAT, elective)
+        return [OptionNumber.CONTENT_FORMAT.create_option(value=0),
+                OptionNumber.CONTENT_FORMAT.create_option(value=0)]
     elif kind == 2:
-        # Tanımına aykırı uzunlukta ama KÜÇÜK: ETAG (opak, 1-8 bayt) 9 bayt -> badlen
-        m.opt.add_option(OptionNumber.ETAG.create_option(value=b"\x01" * 9))
+        # Tanıma aykırı uzunluk ama KÜÇÜK: ETAG (elective, 1-8 bayt) 9 bayt -> badlen
+        return [OptionNumber.ETAG.create_option(value=b"\x01" * 9)]
     elif kind == 3:
-        # Birkaç bilinmeyen kritik option (yapı anomalisi, her biri 1 bayt)
-        for num in (71, 73, 77):
-            m.opt.add_option(OptionNumber(num).create_option(value=b"\x01"))
+        # Birkaç bilinmeyen elective option (yapı anomalisi, her biri 1 bayt)
+        return [OptionNumber(n).create_option(value=b"\x01") for n in (70, 72, 74)]
     else:
-        # Çelişkili/olağandışı kombinasyon: IF_MATCH + IF_NONE_MATCH birlikte
-        m.opt.add_option(OptionNumber.IF_MATCH.create_option(value=b"\x11"))
-        m.opt.add_option(OptionNumber.IF_NONE_MATCH.create_option(value=b"\x01"))
-    return m
+        # Bilinmeyen elective + tekrar karışımı
+        return [OptionNumber(100).create_option(value=b"\x01"),
+                OptionNumber.CONTENT_FORMAT.create_option(value=0),
+                OptionNumber.CONTENT_FORMAT.create_option(value=0)]
 
 
 async def fuzz_loop(ctx, clock):
-    # Benign ile AYNI zamanlama dağılımı (U(0.5,2.0) sn): A-uzayında benign'e
-    # benzesin, ayrım yalnızca option yapısında (B) kalsın.
+    # Benign ile AYNI zamanlama dağılımı (U(0.5,2.0) sn) VE AYNI boyut dağılımı
+    # (time_request telafisi): A-uzayında benign'e denk; ayrım yalnızca option
+    # yapısında (B). CON (varsayılan): parser sonucu gözlemlenir; benign hızında
+    # olduğu için NSTART tıkanıklığı sorun değil.
     import random
     i = 0
     while True:
         try:
-            # CON (varsayılan): parser sonucu (ör. 4.02 Bad Option) gözlemlenir.
-            # Benign hızında olduğu için NSTART tıkanıklığı sorun değil.
-            await asyncio.wait_for(ctx.request(make_fuzz(i)).response, timeout=5)
+            await asyncio.wait_for(ctx.request(time_request(fuzz_options(i))).response, timeout=5)
         except asyncio.CancelledError:
             raise
         except Exception:
-            pass  # sunucunun reddi (4.02) veya zaman aşımı beklenen; saldırı sürer
+            pass  # sunucunun reddi/zaman aşımı beklenen; saldırı sürer
         i += 1
         await asyncio.sleep(random.uniform(0.5, 2.0))
 

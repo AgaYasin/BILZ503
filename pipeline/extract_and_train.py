@@ -65,8 +65,9 @@ for r in labels:
     attack_intervals[r["attacker_mac"].lower()].append((float(r["start_ts"]), float(r["end_ts"])))
 
 # --- B-öznitelik yardımcıları: CoAP option yapısı ------------------------------
-# Bilinen option numaraları (RFC 7252 + yaygın uzantılar). Bu kümede OLMAYAN ve
-# tek (kritik) bit'i set olan numara "bilinmeyen kritik" sayılır.
+# Bilinen option numaraları (RFC 7252 + yaygın uzantılar). Bu kümede OLMAYAN her
+# numara "bilinmeyen option" sayılır (kritik/elective ayrımı yapılmaz: fuzz,
+# yanıt boyutunu benign'le eşlemek için tolere edilen ELECTIVE anomaliler kullanır).
 KNOWN_OPTS = {int(n) for n in OptionNumber}
 # RFC 7252 §5.10 option değer uzunluğu sınırları (numara -> (min, max)).
 OPT_LEN = {1: (0, 8), 3: (1, 255), 4: (1, 8), 5: (0, 0), 6: (0, 3), 7: (0, 2),
@@ -98,7 +99,7 @@ def parse_coap(payload):
         num = int(o.number)
         vlen = len(o.encode())
         seen[num] += 1
-        if num not in KNOWN_OPTS and (num & 1):   # bilinmeyen KRİTİK option
+        if num not in KNOWN_OPTS:   # bilinmeyen option (kritik veya elective)
             unknown += 1
         lo_hi = OPT_LEN.get(num)
         if lo_hi and not (lo_hi[0] <= vlen <= lo_hi[1]):
@@ -230,7 +231,15 @@ df.to_csv(env("FEATURES_FILE"), index=False)
 print(f"CSV yazildi: {env('FEATURES_FILE')}")
 print(pd.crosstab(df["source"], df["label"]).to_string())
 print(f"B_parse_ok: ort={df['B_parse_ok'].mean():.2f} "
-      f"(bu mod {'parse EDILIR' if df['B_parse_ok'].mean() > 0.5 else 'parse EDILEMEZ -> B dejenere'})", flush=True)
+      f"(bu mod {'parse EDILIR' if df['B_parse_ok'].mean() > 0.5 else 'parse EDILEMEZ -> B dejenere'})")
+
+# --- Sınıf-başı A-boyut dağılımı: A artık benign vs attack'i ayırabiliyor mu? ----
+# Boyut-eşleme çalıştıysa iki sınıfın A_size_mean/std dağılımları örtüşmeli.
+for col in ("A_size_mean", "A_size_std", "A_pkt_count", "A_iat_mean"):
+    b = df[df["label"] == "benign"][col]
+    a = df[df["label"] == "attack"][col]
+    print(f"  {col:12} benign {b.mean():8.2f}±{b.std():6.2f}  attack {a.mean():8.2f}±{a.std():6.2f}")
+print(flush=True)
 
 # --- Ablasyon: A_ only vs A_+B_. TEK OTURUM, BULGU DEĞİL. -------------------------
 # Modlar ASLA tek eğitim setinde havuzlanmaz (B_parse_ok modu ele verir); her oturum

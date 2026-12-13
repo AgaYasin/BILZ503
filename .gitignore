@@ -133,3 +133,6 @@ paper/**/*.fls
 paper/**/*.out
 paper/**/*.synctex.gz
 paper/**/*.toc
+
+# Araştırma omurgası: kanonik kopya claude.ai Project'te; lokal kopya public repoya GİRMEZ
+research_charter.local.md
