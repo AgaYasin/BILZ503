@@ -38,13 +38,17 @@ case "$MODE" in
     nosec)
         [ -z "$COOKIE" ] || die "MODE=nosec iken COOKIE bos olmali (verilen: '$COOKIE')"
         MODE_TAG=nosec; SERVER_PORT=5683; COAP_SCHEME=coap ;;
+    oscore)
+        # OSCORE düz CoAP/UDP üzerinde çalışır (coap://, 5683). Cookie yalnız DTLS'e ait.
+        [ -z "$COOKIE" ] || die "MODE=oscore iken COOKIE bos olmali (verilen: '$COOKIE')"
+        MODE_TAG=oscore; SERVER_PORT=5683; COAP_SCHEME=coap ;;
     dtls)
         case "$COOKIE" in
             on|off) ;;
             *) die "MODE=dtls iken COOKIE on|off olmali (verilen: '$COOKIE')" ;;
         esac
         MODE_TAG="dtls-cookie-$COOKIE"; SERVER_PORT=5684; COAP_SCHEME=coaps ;;
-    *)  die "MODE nosec|dtls olmali (verilen: '$MODE')" ;;
+    *)  die "MODE nosec|oscore|dtls olmali (verilen: '$MODE')" ;;
 esac
 case "$PROFILE" in p1|p2|p3) ;; *) die "PROFILE p1|p2|p3 olmali (verilen: '$PROFILE')" ;; esac
 case "$REP" in r1|r2|r3|r4|r5) ;; *) die "REP r1..r5 olmali (verilen: '$REP')" ;; esac

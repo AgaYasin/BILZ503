@@ -24,14 +24,19 @@ import org.eclipse.californium.scandium.config.DtlsConfig.DtlsRole;
 import org.eclipse.californium.scandium.config.DtlsConnectorConfig;
 import org.eclipse.californium.scandium.dtls.cipher.CipherSuite;
 import org.eclipse.californium.scandium.dtls.pskstore.AdvancedSinglePskStore;
+import org.eclipse.californium.cose.AlgorithmID;
+import org.eclipse.californium.oscore.HashMapCtxDB;
+import org.eclipse.californium.oscore.OSCoreCtx;
+import org.eclipse.californium.oscore.OSCoreCoapStackFactory;
 
 /**
  * Test yatağının CoAP sunucusu (Californium). Bir IoT cihazını temsil eder.
  *
  * Ortam değişkenleri:
- *   MODE   = nosec (varsayılan, UDP 5683) | dtls (UDP 5684, PSK)
+ *   MODE   = nosec (varsayılan, UDP 5683) | oscore (UDP 5683) | dtls (UDP 5684, PSK)
  *   COOKIE = on (varsayılan) | off  -- yalnızca dtls: HelloVerifyRequest
  *   PSK_FILE = /run/secrets/dtls_psk (varsayılan) -- yalnızca dtls
+ *   OSCORE_SECRET_FILE = /run/secrets/oscore_master_secret (varsayılan) -- yalnızca oscore
  *
  * Kaynaklar, eski aiocoap sunucusuyla (server/coap_server.py) birebir aynı
  * davranır ki modlar arası tek değişken güvenlik katmanı olsun:
@@ -46,6 +51,13 @@ public class CoapTestServer {
     }
 
     private static final String PSK_IDENTITY = "client1";
+    // OSCORE context kimlikleri. Benign istemci ve A2 AYRI düğümdür; OSCORE'da her
+    // gönderenin kendi sender-id ve dizi-numarası uzayı olmalı (aynı sid -> replay
+    // çakışması). Her istemci için sunucuda bir recipient context:
+    //   benign : istemci sid=0x01, rid=0x00  <->  sunucu sid=0x00, rid=0x01
+    //   A2     : istemci sid=0x02, rid=0x00  <->  sunucu sid=0x00, rid=0x02
+    private static final byte[] OSCORE_SERVER_SID = {0x00};
+    private static final byte[][] OSCORE_CLIENT_RIDS = {{0x01}, {0x02}};
     /** Python datetime.isoformat() ile aynı: mikro saniye, 26 karakter. */
     private static final DateTimeFormatter ISO_MICROS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS");
 
@@ -96,6 +108,19 @@ public class CoapTestServer {
         }
     }
 
+    static byte[] loadOscoreSecret() {
+        Path path = Path.of(System.getenv().getOrDefault("OSCORE_SECRET_FILE", "/run/secrets/oscore_master_secret"));
+        try {
+            byte[] s = HexFormat.of().parseHex(Files.readString(path, StandardCharsets.US_ASCII).strip());
+            if (s.length != 16) {
+                throw new IllegalStateException("OSCORE master secret 16 bayt (32 hex karakter) olmali, " + s.length + " bayt: " + path);
+            }
+            return s;
+        } catch (IOException e) {
+            throw new IllegalStateException("OSCORE secret okunamadi: " + path + " (README: OSCORE secret adimi)", e);
+        }
+    }
+
     public static void main(String[] args) {
         String mode = System.getenv().getOrDefault("MODE", "nosec").toLowerCase();
 
@@ -115,6 +140,33 @@ public class CoapTestServer {
                         .build();
                 info = "NoSec, 5683/udp";
             }
+            case "oscore" -> {
+                // OSCORE (RFC 8613): düz CoAP/UDP 5683 üzerinde çalışır. Dış katman
+                // açık (başlık, token, MID, OSCORE option), iç katman şifreli
+                // (method, Uri-Path/Query, class E option, payload). aiocoap ile
+                // aynı parametreler: AES-128-CCM-8 + HKDF-SHA-256, boş master salt.
+                try {
+                    byte[] secret = loadOscoreSecret();
+                    HashMapCtxDB db = new HashMapCtxDB();
+                    for (byte[] rid : OSCORE_CLIENT_RIDS) {   // benign + A2 için birer context
+                        // master_salt=null -> Californium 32 sıfır bayt salt kullanır;
+                        // aiocoap boş salt (b"") da HKDF'de 32 sıfıra eşit -> anahtarlar eşleşir.
+                        OSCoreCtx ctx = new OSCoreCtx(secret, false,
+                                AlgorithmID.AES_CCM_16_64_128, OSCORE_SERVER_SID, rid,
+                                AlgorithmID.HKDF_HMAC_SHA_256, 32, null, null, 4096);
+                        db.addContext(ctx);
+                    }
+                    // OSCORE katmanını varsayılan CoAP yığını yap (yalnız bu modda).
+                    OSCoreCoapStackFactory.useAsDefault(db);
+                } catch (Exception e) {
+                    throw new IllegalStateException("OSCORE context kurulamadi", e);
+                }
+                endpoint = new CoapEndpoint.Builder()
+                        .setConfiguration(cfg)
+                        .setInetSocketAddress(new InetSocketAddress(5683))
+                        .build();
+                info = "OSCORE, 5683/udp (AES-128-CCM-8, HKDF-SHA-256)";
+            }
             case "dtls" -> {
                 boolean useHvr = !"off".equalsIgnoreCase(System.getenv().getOrDefault("COOKIE", "on"));
                 cfg.set(DtlsConfig.DTLS_ROLE, DtlsRole.SERVER_ONLY);
@@ -131,7 +183,7 @@ public class CoapTestServer {
                         .build();
                 info = "DTLS PSK, 5684/udp, cookie=" + (useHvr ? "on" : "off");
             }
-            default -> throw new IllegalArgumentException("Bilinmeyen MODE: " + mode + " (nosec | dtls)");
+            default -> throw new IllegalArgumentException("Bilinmeyen MODE: " + mode + " (nosec | oscore | dtls)");
         }
 
         CoapServer server = new CoapServer(cfg);

@@ -91,11 +91,52 @@ def load_psk():
     return psk
 
 
+def load_oscore_secret():
+    """OSCORE master secret: Docker secret /run/secrets/oscore_master_secret (README)."""
+    path = os.environ.get("OSCORE_SECRET_FILE", "/run/secrets/oscore_master_secret")
+    try:
+        text = pathlib.Path(path).read_text("ascii").strip()
+    except FileNotFoundError:
+        sys.exit(f"OSCORE secret yok: {path} (README: OSCORE secret adimi)")
+    try:
+        secret = bytes.fromhex(text)
+    except ValueError:
+        sys.exit(f"OSCORE secret onaltilik (hex) degil: {path}")
+    if len(secret) != 16:
+        sys.exit(f"OSCORE secret 16 bayt (32 hex) olmali, {len(secret)} bayt: {path}")
+    return secret
+
+
+def build_oscore_basedir():
+    """aiocoap OSCORE context'i bir dizinden yükler. Secret'tan bir basedir yazar.
+    Benign ve A2 AYRI sender-id kullanır (OSCORE_SENDER_ID; aynı sid replay çakışması
+    yaratır); recipient-id hep sunucunun sender-id'si (0x00). Dizin yazılabilir olmalı
+    (aiocoap sequence.json/lock yazar) -> /tmp."""
+    sender_id = os.environ.get("OSCORE_SENDER_ID", "01")   # benign=01, A2=02 (compose)
+    basedir = pathlib.Path(f"/tmp/oscore-ctx-{sender_id}")
+    basedir.mkdir(parents=True, exist_ok=True)
+    # Eski dizi/lock durumunu temizle ki her oturum sıfırdan başlasın.
+    for f in ("sequence.json", "lock"):
+        (basedir / f).unlink(missing_ok=True)
+    (basedir / "secret.json").write_text(json.dumps({
+        "secret_hex": load_oscore_secret().hex(),
+        "sender-id_hex": sender_id,
+        "recipient-id_hex": "00",
+        "algorithm": "AES-CCM-16-64-128",
+        "kdf-hashfun": "sha256",
+    }))
+    return str(basedir)
+
+
 async def make_context():
     ctx = await Context.create_client_context()
     if MODE == "dtls":
         ctx.client_credentials.load_from_dict(
             {f"coaps://{SERVER}/*": {"dtls": {"psk": load_psk(), "client-identity": PSK_IDENTITY}}}
+        )
+    elif MODE == "oscore":
+        ctx.client_credentials.load_from_dict(
+            {f"coap://{SERVER}/*": {"oscore": {"basedir": build_oscore_basedir()}}}
         )
     return ctx
 

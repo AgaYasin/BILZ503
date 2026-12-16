@@ -196,6 +196,17 @@ docker run --rm -v "${PWD}/secrets:/s" alpine:3.20 sh -c 'head -c 16 /dev/urando
 ✅ **Beklenen:** `secrets/dtls_psk` dosyası oluşur, içinde 32 karakterlik onaltılık bir metin vardır (16 baytlık anahtar; aiocoap'ın DTLS kütüphanesi daha uzununu kabul etmez). `git status` bu dosyayı **göstermemelidir**.
 ❌ **DTLS konteyneri `PSK dosyasi yok` diyerek kapanıyorsa:** Bu adım atlanmıştır.
 
+### 5.2.2 OSCORE master secret (yalnızca OSCORE modu için, bir kez)
+
+OSCORE modunda sunucu ile istemciler ortak bir master secret'tan anahtar türetir (AES-128-CCM-8, HKDF-SHA-256). PSK gibi bu da **repoda yoktur**; `testbed/secrets/oscore_master_secret` olarak yazılır, `.gitignore`'da, konteynerler `/run/secrets/oscore_master_secret` yolundan okur.
+
+```
+docker run --rm -v "${PWD}/secrets:/s" alpine:3.20 sh -c 'head -c 16 /dev/urandom | od -An -tx1 | tr -d " \n" > /s/oscore_master_secret'
+```
+
+✅ **Beklenen:** `secrets/oscore_master_secret` oluşur (32 hex karakter = 16 bayt). `git status` **göstermemelidir**.
+❌ **OSCORE konteyneri `OSCORE secret yok` / `OSCORE context kurulamadi` diyorsa:** Bu adım atlanmıştır.
+
 ### 5.3 Bir oturum çalıştırma
 
 Her çalıştırma **bir oturum** üretir: bir saldırı sınıfı × bir güvenlik modunda, sabit bir zaman çizelgesiyle (120 sn) tek bir pcap. Oturum ortam değişkenleriyle seçilir; dosya adları bunlardan otomatik türetilir (bkz. [contracts/session.md](contracts/session.md)). Elle dosya adı yazmayın.
@@ -224,6 +235,14 @@ MODE=dtls COOKIE=on docker compose up --build --abort-on-container-exit --exit-c
 
 # Windows (PowerShell)
 $env:MODE="dtls"; $env:COOKIE="on"; docker compose up --build --abort-on-container-exit --exit-code-from capture
+```
+
+**OSCORE oturumu (mesaj düzeyi şifreleme, düz CoAP/UDP 5683):** önce [5.2.2](#522-oscore-master-secret-yalnızca-oscore-modu-için-bir-kez)'deki secret adımını yapın, sonra `MODE=oscore` (COOKIE **verilmez**):
+
+```
+# macOS / Linux
+MODE=oscore docker compose up --build --abort-on-container-exit --exit-code-from capture
+# Windows (PowerShell): $env:MODE="oscore"
 ```
 
 **Fuzzing oturumu:** komutun başına `ATTACK=fuzzing` ekleyin, örn:
