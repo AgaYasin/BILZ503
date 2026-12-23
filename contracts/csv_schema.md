@@ -6,7 +6,7 @@ M — metadata	M_	M_size_mean, M_size_std, M_timing_mean	(henüz yok)
 C — DTLS	C_	C_handshake_count, C_clienthello_retries	(henüz yok)
 Etiket	—	label	Hepsi
 
-Kimlik sütunları modele girmez. attack = amplification | fuzzing | observe. mode = MODE_TAG (nosec | dtls-cookie-on | dtls-cookie-off). window_index, oturum ızgarasındaki pencere sırasıdır. source = benign | A2: analiz ve kaynak bazlı değerlendirme içindir, öznitelik değildir.
+Kimlik sütunları modele girmez. attack = amplification | fuzzing | reject | observe. mode = MODE_TAG (nosec | oscore | dtls-cookie-on | dtls-cookie-off). window_index, oturum ızgarasındaki pencere sırasıdır. source = benign | A2: analiz ve kaynak bazlı değerlendirme içindir, öznitelik değildir.
 
 A_ : jenerik akış öznitelikleri. IP, port, MAC, mutlak zaman ve TTL içermez.
 B_ : CoAP mesajının option YAPISI/semantiği; UDP payload aiocoap ile parse edilebilirse dolu, edilemezse (DTLS) dejenere (B_parse_ok=0, diğerleri 0). B_parse_ok = penceredeki paketlerin parse olma oranı. Anomali sayımları (unknown/repeat/badlen) kova başına MAX, code/type/opt_count/payload ortalama. KİMLİK/SAYAÇ İÇERMEZ: token, token-length, Message-ID, Partial IV, sıra/sayaç hariç.

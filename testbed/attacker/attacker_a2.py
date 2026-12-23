@@ -12,6 +12,14 @@ ATTACK ortam değişkeni saldırı sınıfını seçer:
                   değerleri küçük tutulur (A-uzayında benign'e benzer; sinyal
                   B-özniteliklerinde). NoSec'te B ile görünür, DTLS'te payload
                   şifreli olduğu için görünmez.
+  reject        : SUNUCU-REDDİ (sınıf 3). Benign hız ve istek boyutuna eşli, ama
+                  sunucunun 4.02 Bad Option ile REDDETTİĞİ istekler; sırayla iki
+                  varyant: (i) 9 baytlık ETag (RFC 7252 sınırı 1-8), (ii) bilinmeyen
+                  KRİTİK option (tek numara). Sinyal yanıt kodunda/boyutunda (H5).
+  observe       : yetkisiz Observe kaydı (sınıf 4), %100 Observe=0.
+
+Sınıf 2 ve 3 istekleri de benign gibi %10 olasılıkla Observe=0 taşır (maybe_observe):
+Observe'ün yokluğu yeni bir kestirme olmasın.
 
 Her iki sınıf da AYNI aiocoap bağlamından (MODE'a göre coap:// veya coaps://)
 gönderir; aynı güvenlik ilişkisi, tek DTLS oturumu.
@@ -23,7 +31,7 @@ import aiocoap
 from aiocoap import GET, Message
 from aiocoap.numbers.optionnumbers import OptionNumber
 
-from coap_common import env, run_a2, time_request, uri
+from coap_common import env, maybe_observe, run_a2, time_request, uri
 
 ATTACK = env("ATTACK")
 
@@ -103,7 +111,8 @@ async def fuzz_loop(ctx, clock):
     i = 0
     while True:
         try:
-            await asyncio.wait_for(ctx.request(time_request(fuzz_options(i))).response, timeout=5)
+            req = time_request(fuzz_options(i) + maybe_observe())
+            await asyncio.wait_for(ctx.request(req).response, timeout=5)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -117,9 +126,42 @@ def fuzzing_factory(ctx, clock):
     return [asyncio.create_task(fuzz_loop(ctx, clock))]
 
 
+# --- Sunucu-reddi (sınıf 3) ----------------------------------------------------
+# Bilinmeyen kritik option numarası: tek (kritik), hiçbir kayıtlı option ile
+# çakışmayan, Uri-Query'den (15) küçük olmayan ki delta kodlaması basit kalsın.
+REJECT_CRIT_OPT = 71
+
+
+def reject_options(i):
+    """i. reddedilen istek: çift i -> 9 baytlık ETag, tek i -> bilinmeyen kritik option."""
+    if i % 2 == 0:
+        return [OptionNumber.ETAG.create_option(value=b"\x01" * 9)]
+    return [OptionNumber(REJECT_CRIT_OPT).create_option(value=b"\x01")]
+
+
+async def reject_loop(ctx, clock):
+    import random
+    i = 0
+    while True:
+        try:
+            req = time_request(reject_options(i) + maybe_observe())
+            await asyncio.wait_for(ctx.request(req).response, timeout=5)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        i += 1
+        await asyncio.sleep(random.uniform(0.5, 2.0))
+
+
+def reject_factory(ctx, clock):
+    print("A2 ele gecirildi: sunucu-reddi (9B ETag / bilinmeyen kritik option, benign hizinda)", flush=True)
+    return [asyncio.create_task(reject_loop(ctx, clock))]
+
+
 # --- Yetkisiz Observe kaydı (dış-katman sinyali) -------------------------------
-# Ele geçirilmiş düğüm /time'a Observe=0 (kayıt) içeren GET'ler gönderir; benign
-# Observe KULLANMAZ. Hız benign ile aynı (U(0.5,2.0)), boyut time_request ile eşli
+# Ele geçirilmiş düğüm /time'a HER istekte Observe=0 (kayıt) gönderir; benign ve
+# sınıf 2/3 yalnız %10. Hız benign ile aynı (U(0.5,2.0)), boyut time_request ile eşli
 # (Observe option'ın baytları telafi edilir). Tek yapısal fark Observe option'ının
 # VARLIĞI. OSCORE Observe'ü DIŞ katmanda açık bırakır (ve dış kodu FETCH yapar),
 # DTLS hepsini gizler -> sinyal NoSec+OSCORE'da görünür, DTLS'te gizli olmalı.
@@ -142,7 +184,7 @@ def observe_factory(ctx, clock):
 
 
 FACTORIES = {"amplification": amplification_factory, "fuzzing": fuzzing_factory,
-             "observe": observe_factory}
+             "reject": reject_factory, "observe": observe_factory}
 
 
 async def main():

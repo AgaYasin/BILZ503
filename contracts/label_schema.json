@@ -9,7 +9,22 @@
     "attack_class": "amplification",
     "intensity": "high",
     "session_start_ts": 1730200000.0,
-    "start_ts": 1730200030.004,
-    "end_ts": 1730200120.002
+    "attack_start_offset_s": 34,
+    "start_ts": 1730200034.004,
+    "end_ts": 1730200094.002
+  },
+  {
+    "session_id": "reject_nosec_p2_r1",
+    "mode": "nosec",
+    "profile": "p2",
+    "repetition": "r1",
+    "threat_model": "A2",
+    "attacker_mac": "02:42:ac:11:00:06",
+    "attack_class": "reject",
+    "intensity": "low",
+    "session_start_ts": 1730200000.0,
+    "attack_start_offset_s": 57,
+    "start_ts": 1730200057.003,
+    "end_ts": 1730200117.002
   }
 ]

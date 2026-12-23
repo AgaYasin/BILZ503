@@ -108,3 +108,30 @@ Sınıf başına paket boyutu (bayt/paket, ort±std; benign / attack):
   oscore  istek 142.1±17.6 / 145.4±16.7   yanıt 86.0±0 / 90.0±0
   dtls    istek 159.1±18.1 / 156.4±17.6   yanıt 104.0±0 / 105.0±0
 Okuma: İstekler eşli (dağılımlar örtüşüyor). Yanıt farkı protokolün kendisinden geliyor ve dolguyla KAPATILMADI. NoSec'te +1 B (Observe option başlığı, değer 0 = boş). DTLS'te +1 B (şifreli iç Observe option, kayıt uzunluğuna yansıyor). OSCORE'da +4 B: 2 B Partial IV, 1 B dış Observe, ve muhtemelen 1 B şifreli iç Observe (çözülmeden doğrulanmadı). Sabit benign yanıta karşı bu fark, A-only'yi şifreleme altında da yüksek tutuyor. Yani "dış-katman sinyali DTLS'te gizli" beklentisi bu yanıt-boyutu kanalı açıkken sınanamaz. B-only beklendiği gibi ayrışıyor: NoSec ve OSCORE'da 1.00 (Observe dış katmanda görünür), DTLS'te 0.38 (parse=0). Bu, H1'in üç kademeli biçimini B ekseninde destekliyor; A ekseninde ise yanıt boyutu kanalı baskın. Yanıt-boyutu kanalı ayrı bir araştırma sorusu olarak (RQ5, dolgu/padding savunması) ele alınacak.
+
+Karar: Benign profil + sınıf 3 (reject) + rastgele saldırı başlangıcı (feat/benign-profile, iterasyon 8). Amaç: iter 7'de bulunan iki kestirmeyi kaldırmak (charter v0.7 changelog (3); anti-drift kural 6). (a) Benign yanıt boyutu sabitti, 1 B fark kusursuz ayırıcıydı. (b) Benign hiç Observe kullanmıyordu, option'ın varlığı etiketti.
+(1) PROFILE anlam kazandı (session.sh + session.md), H5 ve RQ5'e bağlı. p1: /time payload sabit 26 B (duyarlılık koşulu). p2: her yanıtta U(16;48) B rastgele ASCII (ANA profil). p3: dolgu, henüz uygulanmadı, seçilirse açık hata. Sunucu uygular; yanıt boyutu isteğin türüne ve gönderene bakmaz. Aralık sonuç görülmeden sabitlendi.
+(2) Meşru Observe %10 (H1b, H4 geçerliliği): benign_loop (benign istemci ve A2'nin her iki benign fazı, aynı kod) ile sınıf 2/3 saldırı istekleri OBSERVE_P=0.10 olasılıkla Observe=0 taşır; sınıf 4 %100. Sınıf 2/3 de taşıyor ki Observe'ün YOKLUĞU yeni bir kestirme olmasın. İstek boyutu eşlemesi korunur (time_request option'ı telafi eder). Sunucu bildirim göndermez.
+(3) Sınıf 3 ATTACK=reject (H5, RQ5): benign hız ve istek boyutuna eşli; sırayla (i) 9 B ETag, (ii) bilinmeyen kritik option 71. NoSec doğrulaması: iki varyant da 4.02 (p2: 24/24 ve 23/23; p1: 25/25 ve 25/25). 4.02 yanıtı Californium'un tanı metniyle 93/110 B (NoSec), 122/139 B (DTLS); benign 2.05 ise p2'de 65–98 B.
+(4) Saldırı başlangıcı (RQ1, eşleştirilmiş karşılaştırma): 30 + SHA-256("ATTACK|PROFILE|REP")[:8 hex] mod 31, yani 30..60 s. MODE hash'e girmez. Yalnız session.sh hesaplar; session JSON ve etiket attack_start_offset_s taşır, pipeline ikisinin tutarlılığını assert eder. Süre 60 s; ardından A2 oturum sonuna kadar benign fazına döner (benign etiket). REP r1..r40.
+(5) Pipeline yalnız uyum: token uzunluğu hiçbir öznitelikte yok (ad assert'i + token'ı farklı iki mesajda parse_coap çıktısının aynı kaldığı probe'u; H4). B_observe_present aynı kaldı. SIZEDIAG artık profil ve min/max da yazıyor.
+(6) aiocoap 0.4.17'de kaldı. Gözlenen satır sayıları session.md'ye yazıldı.
+
+Kabul ölçütleri (düzenek, skor değil; 18 oturum + 1 tekrar):
+K1 tuttu. p2'de benign / A2-benign yanıtı her oturumda örtüşüyor (ör. nosec amp 80.4±9.2 [65..97] / 79.8±9.2 [65..97]; oscore fuzz 92.1±9.9 [76..110] / 90.5±9.3 [76..108]; dtls reject 110.9±11.0 / 111.1±13.3).
+K2 tuttu, bir not ile. Yanıt boyutları üç kipte örtüşüyor (nosec 80.7/82.4, oscore 91.6/91.4, dtls 109.1/110.5). İstek boyutları nosec 126.5/127.9 ve dtls 157.4/161.8 (Δ<0.3 sd). OSCORE r1'de saldırı istekleri ort −8.2 B küçüktü (143.3 vs 135.1) ve 46 saldırı isteğinin hiçbiri Observe taşımıyordu (P(0/46 | p=0.1)≈0.008). Çevrimdışı OSCORE protect ve canlı sunucu testi hiçbir varyantın düştüğünü ya da küçüldüğünü göstermedi. r2 tekrarında fark ters yönde çıktı (+6.9 B, Observe 3/50). Hüküm: tek oturum örnekleme gürültüsü, sistematik kanal değil; düzeltme yapılmadı, r1 verisi olduğu gibi tutuldu.
+K3 tuttu. Benign Observe oranı %5.5–%11.9 (A2-benign %5.9–%16.0). Fuzzing nosec %10.2; oscore r1 %0 (K2 notu), r2 %6.0. Reject %8.3–%10.4. DTLS'te görünmez.
+K4 tuttu (NoSec). Reject saldırı yanıtlarının hepsi 4.02 (p2 47/47, p1 50/50), benign'lerin hepsi 2.05.
+K5 tuttu. 19 oturumda tcpdump düşen paket 0. Ofset sınıf başına farklı (p2: amp 49, fuzz 45, reject 57, observe 39; p1: reject 53, observe 58; r2 fuzz 53) ve aynı sınıfın üç kipinde aynı.
+K6 tuttu. 7 OSCORE pcap'inde düz metin istek 0.
+
+SAPMA (raporlandı, düzeltilmedi; H5/RQ5 için önemli): OSCORE altında reject varyantları NoSec'ten farklı davranıyor. 9 B ETag'li istek Californium OSCORE katmanında reddediliyor ve KORUMASIZ 4.00 dönüyor: dış kod açık, yanıt 68 B, aiocoap tarafında "No Object-Security option". Bilinmeyen kritik option 71 OSCORE iç katmanında reddedilmiyor ve iç 2.05 (dış 2.04) dönüyor. Yani OSCORE'da sınıf 3'ün yarısı sunucunun kabul ettiği anomaliye dönüşüyor, diğer yarısı da dış katmanda görünür bir hata kodu üretiyor (B-only oscore reject 0.66–0.75'in muhtemel kaynağı). Talimat gereği NoSec'te ikisi de 4.02 aldığından iki varyant da tutuldu.
+
+Gözlenen A-only / B-only / A+B (r1; TEK OTURUM, BULGU DEĞİL):
+  amplification  p2  nosec 1.00/1.00/1.00  oscore 1.00/1.00/1.00  dtls 1.00/0.41/1.00
+  fuzzing        p2  nosec 0.47/1.00/1.00  oscore 0.60/0.73/0.67  dtls 0.60/0.43/0.62   (r2 oscore 0.69/0.61/0.55)
+  reject         p2  nosec 0.88/1.00/1.00  oscore 0.72/0.66/0.72  dtls 0.90/0.43/0.88
+  observe        p2  nosec 0.53/0.92/0.90  oscore 0.53/0.98/0.98  dtls 0.52/0.43/0.52
+  reject         p1  nosec 1.00/1.00/1.00  oscore 0.81/0.75/0.81  dtls 0.97/0.43/1.00
+  observe        p1  nosec 0.83/0.89/0.89  oscore 0.69/0.82/0.90  dtls 0.95/0.42/0.95
+Okuma (yalnız düzenek düzeyinde): p2'de iki kestirme kalktı. Observe A-only 1.00/0.90/0.98'den (iter 7) 0.53/0.53/0.52'ye indi ve B-only'nin NoSec/OSCORE'da yüksek, DTLS'te dejenere olması H1b desenini koruyor. Sabit benign yanıtlı p1'de observe A-only yine yüksek (0.83/0.69/0.95): p1 duyarlılık koşulu olarak sızıntıyı gösterir. Reject yanıt boyutu kanalı p2'de de açık (4.02 yanıtı benign aralığının üstünde), H5'in konusu.

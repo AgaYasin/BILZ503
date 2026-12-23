@@ -1,14 +1,14 @@
 # Oturum sözleşmesi
 
-Her oturum (bir pcap) aynı sabit zaman çizelgesiyle koşar. Sabitlerin tek yetkili kaynağı `testbed/common/session.sh` dosyasıdır. Bütün konteynerler (sunucu, yakalama, istemci, saldırgan, pipeline) bu dosyayı entrypoint olarak kullanır. Ortamdan farklı bir değer verilirse konteyner hata vererek kapanır.
+Her oturum (bir pcap) aynı sabit süre ve pencereyle koşar; saldırı başlangıcı oturum metadata'sından deterministik türetilir. Sabitlerin tek yetkili kaynağı `testbed/common/session.sh` dosyasıdır. Bütün konteynerler (sunucu, yakalama, istemci, saldırgan, pipeline) bu dosyayı entrypoint olarak kullanır. Ortamdan farklı bir değer verilirse konteyner hata vererek kapanır.
 
 ## Sabit parametreler
 
 | Parametre | Değer | Anlamı |
 |---|---|---|
 | `SESSION_DURATION_S` | 120 | Analiz edilen oturum süresi. Pencere ızgarası `[start_ts, start_ts + 120)` |
-| `ATTACK_START_OFFSET_S` | 30 | A2'nin ele geçirildiği an (oturum başından itibaren) |
-| `ATTACK_DURATION_S` | 90 | Saldırı süresi. Offset + süre = oturum süresi, yani A2 oturum sonuna kadar saldırır |
+| `ATTACK_START_OFFSET_S` | **türetilir: 30..60** | A2'nin ele geçirildiği an (oturum başından itibaren). `30 + (SHA-256("ATTACK\|PROFILE\|REP")'nin ilk 8 hex hanesi mod 31)`. MODE hash'e girmez: aynı tekrar üç kipte aynı zaman çizelgesini paylaşır (eşleştirilmiş karşılaştırma, RQ1). Yalnız `session.sh` hesaplar; ortamdan farklı değer verilirse hata. Değer `session_*.json` ve `labels_*.json`'a (`attack_start_offset_s`) yazılır |
+| `ATTACK_DURATION_S` | 60 | Saldırı süresi. Saldırı bitince A2 oturum sonuna kadar benign fazına döner; bu pencereler benign'dir |
 | `WINDOW_S` | 1.0 | Pencere genişliği (s) |
 | `ATTACK_RATE_PER_S` | 150 | A2 amplifikasyon flood hızı (istek/sn). aiocoap MID uzayı sınırı nedeniyle sabit; bkz. decisions.md |
 
@@ -20,10 +20,12 @@ Izgara akış başına 120 pencereden oluşur. Satırlar, en az bir paket içere
 
 | Kaynak | Faz | Beklenen satır | Etiket |
 |---|---|---|---|
-| benign istemci | 0–120 s | ~88 (simülasyon p1–p99: 81–95) | benign |
-| A2 | benign faz 0–30 s | ~22 (18–25) | benign |
-| A2 | saldırı 30–120 s | 90 (hız sabit tutulduğu için tam dolu) | attack |
-| **Toplam** | | **~200 (190–210)** | ~110 benign / 90 attack |
+| benign istemci | 0–120 s | ~88 (iter 8 gözlenen: 81–93) | benign |
+| A2 | benign fazlar (saldırı öncesi + sonrası, toplam 60 s) | ~44 (gözlenen: 38–49) | benign |
+| A2 | saldırı (60 s) | amplification: 60 (tam dolu); fuzzing/reject/observe: ~45 (gözlenen: 40–47) | attack |
+| **Toplam** | | **amplification ~190 (189–195); diğerleri ~175 (162–185)** | ~132 benign / 40–60 attack |
+
+Gözlenen aralıklar iterasyon 8'in 18 oturumundan (decisions.md).
 
 Bu aralığın dışında kalan bir oturum incelenmeden veri setine alınmaz.
 
@@ -33,11 +35,18 @@ Değişken parametreler ayrı ortam değişkenleri olarak verilir. Hiçbir bile�
 
 | Değişken | Değerler | Varsayılan |
 |---|---|---|
-| `ATTACK` | `amplification` \| `fuzzing` \| `observe` | `amplification` |
+| `ATTACK` | `amplification` \| `fuzzing` \| `reject` \| `observe` | `amplification` |
 | `MODE` | `nosec` \| `oscore` \| `dtls` | `nosec` |
 | `COOKIE` | `MODE=nosec`/`oscore` iken boş; `MODE=dtls` iken `on` \| `off` (zorunlu) | boş |
-| `PROFILE` | `p1` \| `p2` \| `p3` (anlamı henüz tanımlanmadı, şimdilik yalnızca metadata) | `p1` |
-| `REP` | `r1` … `r5` | `r1` |
+| `PROFILE` | `p1` \| `p2` \| `p3`: benign /time yanıt payload'ı (aşağıda) | `p1` |
+| `REP` | `r1` … `r40` | `r1` |
+
+**PROFILE** (sunucu uygular; yanıt boyutu isteğin türüne veya gönderene BAKMAZ):
+- `p1`: /time payload'ı sabit 26 B (ISO zaman damgası). Duyarlılık koşulu.
+- `p2`: /time payload'ı her yanıtta U(16;48) B, içerik rastgele yazdırılabilir ASCII. **Ana profil.**
+- `p3`: p2 + yanıt dolgusu. HENÜZ UYGULANMADI: seçilirse `session.sh` açık hatayla durur.
+
+**Meşru Observe:** benign isteklerin (benign istemci ve A2 benign fazları, aynı kod) ve sınıf 2/3 saldırı isteklerinin %10'u Observe=0 taşır; sınıf 4 (observe) %100. Sunucu bildirim göndermez.
 
 `session.sh` bunlardan aşağıdakileri **tek bir yerde** türetir:
 

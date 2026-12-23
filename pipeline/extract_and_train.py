@@ -53,6 +53,8 @@ for r in labels:
     assert r["session_id"] == SESSION_ID, "etiket baska oturuma ait"
     assert r["session_start_ts"] == sess["start_ts"], "etiket bu koşunun zaman çizelgesine ait değil"
     assert r["attack_class"] == sess["attack"], "etiket attack_class'i ATTACK ile tutarsiz"
+    # Saldırı başlangıcı yalnız session.sh'ta türetilir; etiket ve oturum aynı değeri taşımalı
+    assert int(r["attack_start_offset_s"]) == int(sess["attack_start_offset_s"]), "etiket ofseti oturumla tutarsiz"
 
 SERVER_PORT = int(sess["server_port"])   # YALNIZCA yön/rol ayrımı; öznitelik değil
 WINDOW = float(sess["window_s"])
@@ -120,6 +122,7 @@ def parse_coap(payload):
         if num in BLOCK_OPTS:    # yalnız varlık; blok numarası okunmaz
             block = 1
     repeat = sum(c - 1 for n, c in seen.items() if c > 1 and n in NONREPEATABLE)
+    # Token (değer VE uzunluk) hiçbir alana girmez: m.token okunmaz (charter, H4).
     return {"code": int(m.code), "type": int(m.mtype),
             "opt_count": sum(seen.values()), "opt_unknown": unknown,
             "opt_repeat": repeat, "opt_badlen": badlen,
@@ -264,6 +267,12 @@ feature_cols = [c for c in df.columns if c.startswith("A_") or c.startswith("B_"
 assert feature_cols == A_FEATURES + B_FEATURES, f"beklenmeyen öznitelik sütunları: {feature_cols}"
 leaky = [c for c in feature_cols if FORBIDDEN_TOKENS & set(c.lower().split("_")[1:])]
 assert not leaky, f"yasak öznitelik: {leaky}"
+# Token uzunluğu (gerçekleştirim izi, charter kapsam dışı) hiçbir öznitelikte yok:
+# ne ad olarak ne de parse_coap çıktısında.
+assert not [c for c in feature_cols if "tok" in c.lower() or "tkl" in c.lower()], feature_cols
+_probe = parse_coap(aiocoap.Message(code=aiocoap.GET, mtype=aiocoap.CON, mid=1, token=b"\x01\x02\x03\x04", uri="coap://x/time").encode())
+_probe_short = parse_coap(aiocoap.Message(code=aiocoap.GET, mtype=aiocoap.CON, mid=1, token=b"", uri="coap://x/time").encode())
+assert _probe == _probe_short, "token uzunlugu parse_coap ciktisini degistiriyor"
 
 df.to_csv(env("FEATURES_FILE"), index=False)
 print(f"CSV yazildi: {env('FEATURES_FILE')}")
@@ -291,9 +300,10 @@ for cls in ("benign", "attack"):
             continue
         top = pd.Series(v).value_counts().head(4)
         top_s = " ".join(f"{int(k)}[{c}]" for k, c in top.items())
-        print(f"  {cls:6} {ad:5} n={len(v):5d}  {st.mean(v):7.2f}±{st.pstdev(v):6.2f}  en sik: {top_s}")
-        print(f"SIZEDIAG\t{sess['attack']}\t{sess['mode_tag']}\t{cls}\t{d}\t{len(v)}"
-              f"\t{st.mean(v):.2f}\t{st.pstdev(v):.2f}\t{top_s}")
+        print(f"  {cls:6} {ad:5} n={len(v):5d}  {st.mean(v):7.2f}±{st.pstdev(v):6.2f}"
+              f"  [{min(v)}..{max(v)}]  en sik: {top_s}")
+        print(f"SIZEDIAG\t{sess['attack']}\t{sess['mode_tag']}\t{sess['profile']}\t{cls}\t{d}\t{len(v)}"
+              f"\t{st.mean(v):.2f}\t{st.pstdev(v):.2f}\t{min(v)}\t{max(v)}\t{top_s}")
 print(flush=True)
 
 # --- Ablasyon: A_ only vs A_+B_. TEK OTURUM, BULGU DEĞİL. -------------------------

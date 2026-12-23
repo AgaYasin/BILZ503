@@ -8,11 +8,11 @@ die() { echo "OTURUM HATASI: $*" >&2; exit 64; }
 
 # --- Sabit parametreler: ortamdan değiştirilemez -----------------------------
 C_SESSION_DURATION_S=120
-C_ATTACK_START_OFFSET_S=30
-C_ATTACK_DURATION_S=90
+C_ATTACK_DURATION_S=60
 C_WINDOW_S=1.0
+# ATTACK_START_OFFSET_S sabit DEĞİL: aşağıda ATTACK|PROFILE|REP'ten türetilir.
 
-for v in SESSION_DURATION_S ATTACK_START_OFFSET_S ATTACK_DURATION_S WINDOW_S; do
+for v in SESSION_DURATION_S ATTACK_DURATION_S WINDOW_S; do
     eval "given=\${$v:-}"
     eval "fixed=\$C_$v"
     if [ -n "$given" ] && [ "$given" != "$fixed" ]; then
@@ -20,9 +20,6 @@ for v in SESSION_DURATION_S ATTACK_START_OFFSET_S ATTACK_DURATION_S WINDOW_S; do
     fi
     eval "$v=\$fixed"
 done
-[ $((ATTACK_START_OFFSET_S + ATTACK_DURATION_S)) -le "$SESSION_DURATION_S" ] \
-    || die "ATTACK_START_OFFSET_S + ATTACK_DURATION_S > SESSION_DURATION_S"
-
 # --- Oturum metadata'sı: ayrı değişkenler, tutarlılık kontrolü ---------------
 ATTACK=${ATTACK:-amplification}
 MODE=${MODE:-}
@@ -31,8 +28,8 @@ PROFILE=${PROFILE:-}
 REP=${REP:-}
 
 case "$ATTACK" in
-    amplification|fuzzing|observe) ;;
-    *) die "ATTACK amplification|fuzzing|observe olmali (verilen: '$ATTACK')" ;;
+    amplification|fuzzing|reject|observe) ;;
+    *) die "ATTACK amplification|fuzzing|reject|observe olmali (verilen: '$ATTACK')" ;;
 esac
 case "$MODE" in
     nosec)
@@ -50,8 +47,31 @@ case "$MODE" in
         MODE_TAG="dtls-cookie-$COOKIE"; SERVER_PORT=5684; COAP_SCHEME=coaps ;;
     *)  die "MODE nosec|oscore|dtls olmali (verilen: '$MODE')" ;;
 esac
-case "$PROFILE" in p1|p2|p3) ;; *) die "PROFILE p1|p2|p3 olmali (verilen: '$PROFILE')" ;; esac
-case "$REP" in r1|r2|r3|r4|r5) ;; *) die "REP r1..r5 olmali (verilen: '$REP')" ;; esac
+# PROFILE = benign /time yanıt payload'ı (contracts/session.md). Sunucu uygular;
+# yanıt boyutu isteğin türüne ve gönderene BAKMAZ.
+#   p1: sabit 26 B (duyarlılık koşulu)   p2: U(16;48) B rastgele ASCII (ANA profil)
+#   p3: p2 + yanıt dolgusu (HENÜZ UYGULANMADI -> hata)
+case "$PROFILE" in
+    p1|p2) ;;
+    p3) die "PROFILE=p3 (p2 + yanit dolgusu) henuz uygulanmadi" ;;
+    *) die "PROFILE p1|p2|p3 olmali (verilen: '$PROFILE')" ;;
+esac
+case "$REP" in
+    r[1-9]|r[1-3][0-9]|r40) ;;
+    *) die "REP r1..r40 olmali (verilen: '$REP')" ;;
+esac
+
+# --- Saldırı başlangıcı: 30..60 s, "ATTACK|PROFILE|REP"in SHA-256'sından ----------
+# MODE hash'e GİRMEZ: aynı tekrar üç kipte aynı zaman çizelgesini paylaşır
+# (eşleştirilmiş karşılaştırma, RQ1). Değer YALNIZ burada hesaplanır.
+_h=$(printf '%s' "$ATTACK|$PROFILE|$REP" | sha256sum | cut -c1-8)
+C_ATTACK_START_OFFSET_S=$((30 + 0x$_h % 31))
+if [ -n "${ATTACK_START_OFFSET_S:-}" ] && [ "$ATTACK_START_OFFSET_S" != "$C_ATTACK_START_OFFSET_S" ]; then
+    die "ATTACK_START_OFFSET_S=$ATTACK_START_OFFSET_S turetilen degerle celisiyor ($C_ATTACK_START_OFFSET_S)"
+fi
+ATTACK_START_OFFSET_S=$C_ATTACK_START_OFFSET_S
+[ $((ATTACK_START_OFFSET_S + ATTACK_DURATION_S)) -le "$SESSION_DURATION_S" ] \
+    || die "ATTACK_START_OFFSET_S + ATTACK_DURATION_S > SESSION_DURATION_S"
 
 # --- Türetilenler: SESSION_ID ve dosya adları yalnızca burada oluşur ----------
 SESSION_ID="${ATTACK}_${MODE_TAG}_${PROFILE}_${REP}"

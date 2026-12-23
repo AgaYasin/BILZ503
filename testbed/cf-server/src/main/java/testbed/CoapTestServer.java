@@ -10,6 +10,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.ThreadLocalRandom;
 
 import org.eclipse.californium.core.CoapResource;
 import org.eclipse.californium.core.CoapServer;
@@ -73,6 +74,29 @@ public class CoapTestServer {
         return false;
     }
 
+    /** Benign /time yanıt payload profili (PROFILE, contracts/session.md).
+     *  p1: sabit 26 B (ISO zaman damgası; duyarlılık koşulu).
+     *  p2: her yanıtta U(16;48) B rastgele yazdırılabilir ASCII (ANA profil).
+     *  p3 (dolgu) henüz yok; session.sh onu zaten reddeder.
+     *  Boyut isteğin türüne (Observe vb.) veya gönderene BAKMAZ. */
+    static final String PROFILE = System.getenv().getOrDefault("PROFILE", "p1").toLowerCase();
+    static final int P2_MIN = 16, P2_MAX = 48;
+
+    static byte[] timePayload() {
+        switch (PROFILE) {
+            case "p1":
+                return LocalDateTime.now().format(ISO_MICROS).getBytes(StandardCharsets.US_ASCII);
+            case "p2": {
+                ThreadLocalRandom r = ThreadLocalRandom.current();
+                byte[] b = new byte[r.nextInt(P2_MIN, P2_MAX + 1)];
+                for (int i = 0; i < b.length; i++) b[i] = (byte) r.nextInt(0x21, 0x7F);
+                return b;
+            }
+            default:
+                throw new IllegalStateException("Desteklenmeyen PROFILE: " + PROFILE);
+        }
+    }
+
     static class TimeResource extends CoapResource {
         TimeResource() {
             super("time");
@@ -88,8 +112,7 @@ public class CoapTestServer {
         public void handleGET(CoapExchange exchange) {
             if (rejectIfPlaintext(exchange)) return;
             // byte[] sürümü: String sürümü Content-Format ekler, aiocoap eklemiyor
-            exchange.respond(ResponseCode.CONTENT,
-                    LocalDateTime.now().format(ISO_MICROS).getBytes(StandardCharsets.US_ASCII));
+            exchange.respond(ResponseCode.CONTENT, timePayload());
         }
     }
 
@@ -209,12 +232,13 @@ public class CoapTestServer {
             default -> throw new IllegalArgumentException("Bilinmeyen MODE: " + mode + " (nosec | oscore | dtls)");
         }
 
+        timePayload();   // bilinmeyen PROFILE ise sunucu açılmadan dur
         CoapServer server = new CoapServer(cfg);
         server.addEndpoint(endpoint);
         TimeResource time = new TimeResource();
         server.add(time, new LargeResource());
         server.start();
-        System.out.println("CoAP sunucusu hazir (Californium, " + info + ")");
+        System.out.println("CoAP sunucusu hazir (Californium, " + info + ", PROFILE=" + PROFILE + ")");
 
         // Tanı: /time üzerindeki gözlem ilişkisi sayısı (yalnız log; trafiğe etkisi yok).
         Thread obsLog = new Thread(() -> {

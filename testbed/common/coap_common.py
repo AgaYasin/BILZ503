@@ -23,6 +23,19 @@ PSK_IDENTITY = b"client1"
 # değeri HER varyantta ≥13 kalsın (doğrusal rejim; bkz. time_request).
 SIZE_MIN, SIZE_MAX = 50, 110
 
+# Meşru Observe oranı (charter benign profil [D], sonuç görülmeden sabit): benign
+# isteklerin ve sınıf 2/3 saldırı isteklerinin bu oranı Observe=0 taşır. Böylece
+# Observe'ün VARLIĞI da YOKLUĞU da etiketi ele vermez (sınıf 4 hariç: %100).
+OBSERVE_P = 0.10
+
+
+def maybe_observe():
+    """OBSERVE_P olasılıkla [Observe=0], aksi halde []. time_request'e extra olarak
+    verilir; boyut telafisi option'ı hesaba katar, istek boyutu dağılımı değişmez."""
+    if random.random() < OBSERVE_P:
+        return [OptionNumber.OBSERVE.create_option(value=0)]
+    return []
+
 
 def env(name):
     value = os.environ.get(name)
@@ -167,11 +180,12 @@ def my_mac():
 
 
 async def benign_loop(ctx, until=None, tag=""):
-    """Benign desen: GET /time, U(0.5, 2.0) sn aralık, boyut-çeşitli (time_request).
-    until verilirse o ana kadar (epoch sn) çalışır, yoksa sonsuza kadar."""
+    """Benign desen: GET /time, U(0.5, 2.0) sn aralık, boyut-çeşitli (time_request),
+    isteklerin ~%10'u meşru Observe kaydı (maybe_observe). until verilirse o ana
+    kadar (epoch sn) çalışır, yoksa sonsuza kadar."""
     while until is None or time.time() < until:
         try:
-            req = time_request()
+            req = time_request(maybe_observe())
             resp = await asyncio.wait_for(ctx.request(req).response, timeout=10)
             print(f"{tag}GET /time -> {resp.code}", flush=True)
         except Exception as e:  # ağ hatası oturumu düşürmesin
@@ -197,8 +211,9 @@ async def wait_for_session(timeout=60):
 
 
 async def run_a2(attack_factory, attack_class):
-    """A2 iki-faz iskeleti (amplifikasyon ve fuzzing ORTAK kullanır), böylece
-    benign faz iki saldırıda birebir aynı olur. attack_factory(ctx, clock) ->
+    """A2 iskeleti (tüm saldırı sınıfları ORTAK kullanır): benign faz -> saldırı
+    (ATTACK_DURATION_S) -> oturum sonuna kadar yeniden benign faz. Benign fazlar
+    benign_loop'un kendisidir, saldırı sonrası pencereler benign etiketlidir. attack_factory(ctx, clock) ->
     saldırı fazında koşacak task listesi döndürür; süre dolunca iptal edilirler.
     attack_class etiket JSON'una yazılır ve ATTACK ile tutarlı olmalıdır.
     """
@@ -207,6 +222,7 @@ async def run_a2(attack_factory, attack_class):
     assert attack_class == env("ATTACK"), (attack_class, env("ATTACK"))
 
     sess = await wait_for_session()
+    assert int(sess["attack_start_offset_s"]) == offset, (sess["attack_start_offset_s"], offset)
     attack_start = sess["start_ts"] + offset
     attack_end = attack_start + duration
     ctx = await make_context()
@@ -231,6 +247,7 @@ async def run_a2(attack_factory, attack_class):
         "threat_model": "A2", "attacker_mac": mac,
         "attack_class": attack_class, "intensity": "high" if attack_class == "amplification" else "low",
         "session_start_ts": sess["start_ts"],
+        "attack_start_offset_s": offset,
         "start_ts": round(real_start, 3), "end_ts": round(real_end, 3),
     }]
     out = pathlib.Path(env("LABELS_FILE"))
@@ -239,5 +256,6 @@ async def run_a2(attack_factory, attack_class):
     tmp.replace(out)
     print(f"A2 saldiri bitti ({attack_class}), etiket yazildi: {out.name}", flush=True)
 
+    # Saldırı sonrası: oturum sonuna kadar benign faza dön (aynı benign_loop).
     # Çıkma: oturumu yakalama konteyneri bitirir (--exit-code-from capture)
-    await asyncio.Event().wait()
+    await benign_loop(ctx, tag="[A2 benign-sonra] ")
