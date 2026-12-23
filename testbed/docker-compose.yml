@@ -96,10 +96,22 @@ services:
     profiles: ["analysis"]
     network_mode: "none"
     entrypoint: ["sh", "/session/session.sh"]
-    command: ["python", "-u", "extract_and_train.py"]
-    environment: *session-env
+    command: ["python", "-u", "extract_features.py"]
+    environment:
+      <<: *session-env
+      FEATURE_WINDOW_S: ${FEATURE_WINDOW_S:-}
     volumes:
       - ./common:/session:ro
+      - ./data:/data
+
+  # Değerlendirme hattı: oturum CSV'lerini birlikte okur (session.sh gerektirmez).
+  #   docker compose --profile analysis run --rm evaluate [--window 1] [--seed 20261223]
+  evaluate:
+    image: testbed-pipeline
+    profiles: ["analysis"]
+    network_mode: "none"
+    entrypoint: ["python", "-u", "evaluate.py"]
+    volumes:
       - ./data:/data
 
 # PSK repoda değil; README 5.2.1 ile oluşturulur. NoSec oturumlarında da dosya

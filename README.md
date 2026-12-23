@@ -449,7 +449,8 @@ docker compose logs --tail 20        # Bütün konteynerlerin son 20 satırı
 │   └── data/                 Üretilen kayıtlar (Git'e GİTMEZ)
 │
 ├── pipeline/             İP3 – Öznitelik çıkarma ve model 
-│   └── extract_and_train.py
+│   ├── extract_features.py
+│   └── evaluate.py
 │
 └── paper/                Makale kaynakları
 ```
