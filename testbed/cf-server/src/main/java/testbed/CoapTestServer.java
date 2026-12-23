@@ -74,7 +74,15 @@ public class CoapTestServer {
     }
 
     static class TimeResource extends CoapResource {
-        TimeResource() { super("time"); }
+        TimeResource() {
+            super("time");
+            // Observe kaydı kabul edilir (RFC 7641): Observe=0 içeren GET bir gözlem
+            // ilişkisi kurar ve yanıt Observe option taşır. Benign Observe KULLANMAZ,
+            // onun yanıtı değişmez. changed() hiç çağrılmaz: ek bildirim üretilmez,
+            // ilişkiler yalnız birikir (observe saldırısının sunucu-durum etkisi).
+            setObservable(true);
+            getAttributes().setObservable();
+        }
 
         @Override
         public void handleGET(CoapExchange exchange) {
@@ -203,8 +211,24 @@ public class CoapTestServer {
 
         CoapServer server = new CoapServer(cfg);
         server.addEndpoint(endpoint);
-        server.add(new TimeResource(), new LargeResource());
+        TimeResource time = new TimeResource();
+        server.add(time, new LargeResource());
         server.start();
         System.out.println("CoAP sunucusu hazir (Californium, " + info + ")");
+
+        // Tanı: /time üzerindeki gözlem ilişkisi sayısı (yalnız log; trafiğe etkisi yok).
+        Thread obsLog = new Thread(() -> {
+            int last = -1;
+            while (true) {
+                try { Thread.sleep(10_000); } catch (InterruptedException e) { return; }
+                int n = time.getObserverCount();
+                if (n != last) {
+                    System.out.println("OBSERVE_RELATIONS /time=" + n);
+                    last = n;
+                }
+            }
+        }, "observe-log");
+        obsLog.setDaemon(true);
+        obsLog.start();
     }
 }

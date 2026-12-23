@@ -156,7 +156,14 @@ def b_features(n_pkts, parsed):
 
 # --- pcap -> (akış, pencere) kovaları ------------------------------------------
 buckets = defaultdict(lambda: {"ts": [], "size": [], "fwd": [], "parsed": [],
-                               "attack": False, "source": "benign"})
+                               "attack": False, "source": "benign", "handshake": False})
+
+
+def is_dtls_handshake(payload):
+    """DTLS kayıt başlığı: içerik tipi 22 (handshake) veya 20 (ChangeCipherSpec),
+    sürüm baytı 0xFE (DTLS 1.0/1.2). Geçerli CoAP'ın ilk baytı 0x40-0x7F olduğundan
+    NoSec/OSCORE'da asla eşleşmez; mod'a bakmadan uygulanır."""
+    return len(payload) >= 13 and payload[0] in (20, 22) and payload[1] == 0xFE
 n_in, n_out = 0, 0
 with PcapReader(env("PCAP_FILE")) as reader:
     for pkt in reader:
@@ -177,6 +184,8 @@ with PcapReader(env("PCAP_FILE")) as reader:
         bk["ts"].append(ts)
         bk["size"].append(len(pkt))
         bk["fwd"].append(fwd)
+        if is_dtls_handshake(bytes(udp.payload)):
+            bk["handshake"] = True
         parsed = parse_coap(bytes(udp.payload))   # mod'a bakmadan dener
         if parsed is not None:
             bk["parsed"].append(parsed)
@@ -220,8 +229,24 @@ def a_features(ts, sizes, fwd):
     }
 
 
+# --- DTLS el sıkışması içeren pencereler değerlendirme DIŞI ----------------------
+# El sıkışma oturum başında (benign fazda) olur; tutulursa etiketi ele veren bir
+# kısayoldur. TÜM sınıflarda dışlanır, sayısı raporlanır, CSV'ye de yazılmaz.
+hs_excluded = defaultdict(int)
+for bk in buckets.values():
+    if bk["handshake"]:
+        hs_excluded["attack" if bk["attack"] else "benign"] += 1
+print(f"DTLS el sikismasi iceren pencere (disarida): benign={hs_excluded['benign']} "
+      f"attack={hs_excluded['attack']}", flush=True)
+
 rows = []
+size_by_class = {"benign": {"req": [], "resp": []}, "attack": {"req": [], "resp": []}}
 for (_client, win), bk in sorted(buckets.items(), key=lambda kv: kv[0][1]):
+    if bk["handshake"]:
+        continue
+    cls = "attack" if bk["attack"] else "benign"
+    for s_, f_ in zip(bk["size"], bk["fwd"]):
+        size_by_class[cls]["req" if f_ else "resp"].append(s_)
     r = {"session_id": SESSION_ID, "attack": sess["attack"], "mode": sess["mode_tag"],
          "profile": sess["profile"], "repetition": sess["repetition"],
          "granularity": f"window_{WINDOW}s", "window_index": win, "source": bk["source"]}
@@ -254,6 +279,23 @@ for col in ("A_size_mean", "A_size_std", "A_pkt_count", "A_iat_mean"):
     print(f"  {col:12} benign {b.mean():8.2f}±{b.std():6.2f}  attack {a.mean():8.2f}±{a.std():6.2f}")
 print(flush=True)
 
+# --- TANI (öznitelik DEĞİL): sınıf başına istek ve yanıt boyutu, AYRI ---------------
+# Paket başına on-wire bayt; pencere kovası etiketiyle sınıflanır. Yalnız teşhis içindir
+# (ör. yanıt boyutu yan-kanalı, RQ5); modele girmez.
+print("Sinif-basi paket boyutu (bayt/paket; ort±std; en sik degerler [adet]):")
+for cls in ("benign", "attack"):
+    for d, ad in (("req", "istek"), ("resp", "yanit")):
+        v = size_by_class[cls][d]
+        if not v:
+            print(f"  {cls:6} {ad:5} n=0")
+            continue
+        top = pd.Series(v).value_counts().head(4)
+        top_s = " ".join(f"{int(k)}[{c}]" for k, c in top.items())
+        print(f"  {cls:6} {ad:5} n={len(v):5d}  {st.mean(v):7.2f}±{st.pstdev(v):6.2f}  en sik: {top_s}")
+        print(f"SIZEDIAG\t{sess['attack']}\t{sess['mode_tag']}\t{cls}\t{d}\t{len(v)}"
+              f"\t{st.mean(v):.2f}\t{st.pstdev(v):.2f}\t{top_s}")
+print(flush=True)
+
 # --- Ablasyon: A_ only vs A_+B_. TEK OTURUM, BULGU DEĞİL. -------------------------
 # Modlar ASLA tek eğitim setinde havuzlanmaz (B_parse_ok modu ele verir); her oturum
 # kendi (saldiri, mod) çiftinde değerlendirilir.
@@ -281,4 +323,5 @@ print("  ezberler, bu yuzden A_only bir tespit-edilebilirlik olcusu DEGIL. Asil 
 print("  B_only'nin sifreleme siniriyla degisimi: NoSec'te bilgilendirici, DTLS'te dejenere.")
 # Makine-okunur özet satırı (matris koşusunda toplanır)
 print(f"ABLATION\t{sess['attack']}\t{sess['mode_tag']}\t{sess['profile']}\t{sess['repetition']}"
-      f"\t{f1_a:.4f}\t{f1_b:.4f}\t{f1_ab:.4f}\t{df['B_parse_ok'].mean():.3f}", flush=True)
+      f"\t{f1_a:.4f}\t{f1_b:.4f}\t{f1_ab:.4f}\t{df['B_parse_ok'].mean():.3f}"
+      f"\ths_excl={hs_excluded['benign']}/{hs_excluded['attack']}", flush=True)
