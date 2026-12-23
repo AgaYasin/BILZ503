@@ -24,6 +24,21 @@ PSK_IDENTITY = b"client1"
 # değeri HER varyantta ≥13 kalsın (doğrusal rejim; bkz. time_request).
 SIZE_MIN, SIZE_MAX = 50, 110
 
+# Uygulama rastgeleliği (istek boyutu, Observe kararı, aralıklar, fuzz) AYRI bir üreteçten
+# gelir ve rol başına tohumlanır (makale 3.8; session.sh CLIENT_SEED_*). Global `random`
+# KULLANILMAZ: aiocoap'ın token/MID üretimine dokunulmaz ve onun çekimleri dizimizi kaydırmaz.
+RNG = random.Random()
+
+
+def seed_rng(role):
+    """role = benign | a2. Tohum session.sh'ta SHA-256("ATTACK|PROFILE|REP|rol")'den türer;
+    MODE içermez -> aynı REP'te istek dizisi üç kipte aynı."""
+    seed_hex = env(f"CLIENT_SEED_{role.upper()}")
+    RNG.seed(int(seed_hex, 16))
+    print(f"istemci tohumu ({role}): {seed_hex}", flush=True)
+    return seed_hex
+
+
 # Meşru Observe oranı (charter benign profil [D], sonuç görülmeden sabit): benign
 # isteklerin ve sınıf 2/3 saldırı isteklerinin bu oranı Observe=0 taşır. Böylece
 # Observe'ün VARLIĞI da YOKLUĞU da etiketi ele vermez (sınıf 4 hariç: %100).
@@ -55,7 +70,7 @@ async def tracked_request(ctx, req, timeout):
 def maybe_observe():
     """OBSERVE_P olasılıkla [Observe=0], aksi halde []. time_request'e extra olarak
     verilir; boyut telafisi option'ı hesaba katar, istek boyutu dağılımı değişmez."""
-    if random.random() < OBSERVE_P:
+    if RNG.random() < OBSERVE_P:
         return [OptionNumber.OBSERVE.create_option(value=0)]
     return []
 
@@ -98,7 +113,7 @@ def time_request(extra_options=()):
     dağılımı AYNI (ortalama VE varyans). Tek sistematik fark option yapısında (B).
     Anomaliler elective olduğundan sunucu benign gibi 2.05 döndürür -> yanıt da eşli.
     Uri-Query başlığı 1 bayt (delta ≤15 küçük) + 1 ext-uzunluk baytı = 2 sabit."""
-    target = random.randint(SIZE_MIN, SIZE_MAX)
+    target = RNG.randint(SIZE_MIN, SIZE_MAX)
     base = len(_build_time(extra_options, 0).opt.encode())
     vlen = target - base - 2                       # 2 = Uri-Query TLV (başlık + ext-uzunluk)
     assert vlen >= 13, (target, base, vlen)        # doğrusal rejim garantisi (SIZE_MIN yeterli)
@@ -213,7 +228,7 @@ async def benign_loop(ctx, until=None, tag=""):
             print(f"{tag}GET /time -> {resp.code}", flush=True)
         except Exception as e:  # ağ hatası oturumu düşürmesin
             print(f"{tag}istek hatasi: {type(e).__name__}: {e}", flush=True)
-        delay = random.uniform(0.5, 2.0)
+        delay = RNG.uniform(0.5, 2.0)
         if until is not None:
             delay = min(delay, max(0.0, until - time.time()))
         await asyncio.sleep(delay)
@@ -272,7 +287,7 @@ async def run_a2(attack_factory, attack_class):
         "session_id": env("SESSION_ID"), "mode": env("MODE_TAG"),
         "profile": env("PROFILE"), "repetition": env("REP"),
         "threat_model": "A2", "attacker_mac": mac,
-        "attack_class": attack_class, "intensity": "high" if attack_class == "amplification" else "low",
+        "attack_class": attack_class, "intensity": {"amplification": "high", "sham": "none"}.get(attack_class, "low"),
         "session_start_ts": sess["start_ts"],
         "attack_start_offset_s": offset,
         "start_ts": round(real_start, 3), "end_ts": round(real_end, 3),

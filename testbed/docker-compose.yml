@@ -39,7 +39,11 @@ services:
     cap_add: ["NET_RAW", "NET_ADMIN"]
     entrypoint: ["sh", "/session/session.sh"]
     command: ["sh", "/capture.sh"]
-    environment: *session-env
+    environment:
+      <<: *session-env
+      # Tekrarlanabilirlik kaydı (makale 3.8): run_matrix.sh doldurur, session JSON'a yazılır.
+      GIT_COMMIT: ${GIT_COMMIT:-unknown}
+      IMAGE_IDS: ${IMAGE_IDS:-unknown}
     volumes:
       - ./common:/session:ro
       - ./data:/data

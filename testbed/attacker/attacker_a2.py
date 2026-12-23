@@ -18,6 +18,9 @@ ATTACK ortam değişkeni saldırı sınıfını seçer:
                   (ETag varyantı iter 9'da çıkarıldı: elective, RFC 7252 §5.4.3'e göre
                   yok sayılmalı; 4.02 kütüphaneye özgüydü.)
   observe       : yetkisiz Observe kaydı (sınıf 4), %100 Observe=0.
+  sham          : SAHTE SALDIRI (negatif kontrol; H3, RQ4). "Saldırı" fazında da
+                  benign_loop koşar; etiketler ve zaman çizelgesi diğer sınıflarla aynı
+                  yolla. Tespit edilebilirlik ~0,5 olmalı; değerlendirmede ayrı satır.
 
 Sınıf 2 ve 3 istekleri de benign gibi %10 olasılıkla Observe=0 taşır (maybe_observe):
 Observe'ün yokluğu yeni bir kestirme olmasın.
@@ -32,7 +35,7 @@ import aiocoap
 from aiocoap import GET, Message
 from aiocoap.numbers.optionnumbers import OptionNumber
 
-from coap_common import env, maybe_observe, run_a2, time_request, tracked_request, uri
+from coap_common import RNG, benign_loop, env, maybe_observe, run_a2, seed_rng, time_request, tracked_request, uri
 
 ATTACK = env("ATTACK")
 
@@ -108,7 +111,6 @@ async def fuzz_loop(ctx, clock):
     # (time_request telafisi): A-uzayında benign'e denk; ayrım yalnızca option
     # yapısında (B). CON (varsayılan): parser sonucu gözlemlenir; benign hızında
     # olduğu için NSTART tıkanıklığı sorun değil.
-    import random
     i = 0
     while True:
         try:
@@ -119,7 +121,7 @@ async def fuzz_loop(ctx, clock):
         except Exception:
             pass  # beklenmeyen hata saldırıyı düşürmesin
         i += 1
-        await asyncio.sleep(random.uniform(0.5, 2.0))
+        await asyncio.sleep(RNG.uniform(0.5, 2.0))
 
 
 def fuzzing_factory(ctx, clock):
@@ -139,7 +141,6 @@ def reject_options(i):
 
 
 async def reject_loop(ctx, clock):
-    import random
     i = 0
     while True:
         try:
@@ -150,7 +151,7 @@ async def reject_loop(ctx, clock):
         except Exception:
             pass
         i += 1
-        await asyncio.sleep(random.uniform(0.5, 2.0))
+        await asyncio.sleep(RNG.uniform(0.5, 2.0))
 
 
 def reject_factory(ctx, clock):
@@ -165,7 +166,6 @@ def reject_factory(ctx, clock):
 # VARLIĞI. OSCORE Observe'ü DIŞ katmanda açık bırakır (ve dış kodu FETCH yapar),
 # DTLS hepsini gizler -> sinyal NoSec+OSCORE'da görünür, DTLS'te gizli olmalı.
 async def observe_loop(ctx, clock):
-    import random
     while True:
         try:
             req = time_request([OptionNumber.OBSERVE.create_option(value=0)])
@@ -174,7 +174,7 @@ async def observe_loop(ctx, clock):
             raise
         except Exception:
             pass
-        await asyncio.sleep(random.uniform(0.5, 2.0))
+        await asyncio.sleep(RNG.uniform(0.5, 2.0))
 
 
 def observe_factory(ctx, clock):
@@ -182,11 +182,17 @@ def observe_factory(ctx, clock):
     return [asyncio.create_task(observe_loop(ctx, clock))]
 
 
+def sham_factory(ctx, clock):
+    print("A2 SAHTE saldiri fazi: benign_loop surer (negatif kontrol)", flush=True)
+    return [asyncio.create_task(benign_loop(ctx, tag="[A2 sham] "))]
+
+
 FACTORIES = {"amplification": amplification_factory, "fuzzing": fuzzing_factory,
-             "reject": reject_factory, "observe": observe_factory}
+             "reject": reject_factory, "observe": observe_factory, "sham": sham_factory}
 
 
 async def main():
+    seed_rng("a2")
     await run_a2(FACTORIES[ATTACK], ATTACK)
 
 

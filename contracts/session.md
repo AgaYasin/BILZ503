@@ -35,7 +35,7 @@ Değişken parametreler ayrı ortam değişkenleri olarak verilir. Hiçbir bile�
 
 | Değişken | Değerler | Varsayılan |
 |---|---|---|
-| `ATTACK` | `amplification` \| `fuzzing` \| `reject` \| `observe` | `amplification` |
+| `ATTACK` | `amplification` \| `fuzzing` \| `reject` \| `observe` \| `sham` (sahte saldırı, negatif kontrol) | `amplification` |
 | `MODE` | `nosec` \| `oscore` \| `dtls` | `nosec` |
 | `COOKIE` | `MODE=nosec`/`oscore` iken boş; `MODE=dtls` iken `on` \| `off` (zorunlu) | boş |
 | `PROFILE` | `p1` \| `p2` \| `p3`: benign /time yanıt payload'ı (aşağıda) | `p1` |
@@ -44,7 +44,13 @@ Değişken parametreler ayrı ortam değişkenleri olarak verilir. Hiçbir bile�
 **PROFILE** (sunucu uygular; yanıt boyutu isteğin türüne veya gönderene BAKMAZ):
 - `p1`: /time payload'ı sabit 26 B (ISO zaman damgası). Duyarlılık koşulu.
 - `p2`: /time payload'ı her yanıtta U(16;48) B, içerik rastgele yazdırılabilir ASCII. **Ana profil.**
-- `p3`: p2 + yanıt dolgusu. HENÜZ UYGULANMADI: seçilirse `session.sh` açık hatayla durur.
+- `p3`: p2 + yanıt dolgusu: /time 2.05 ve 4.02 payload'ı sunucuda 48 B'ye boşluk karakteriyle tamamlanır (ek option yok; OSCORE/DTLS şifrelemesinden önce). /large dolgulanmaz. Observe'süz 2.05 ve 4.02 yanıtları kip içinde ağda aynı boydadır.
+
+**İstemci tohumları (makale 3.8):** `session.sh` `CLIENT_SEED_BENIGN` / `CLIENT_SEED_A2` = SHA-256("ATTACK|PROFILE|REP|rol")'ün ilk 16 hex hanesi. MODE girmez (aynı REP'te istek dizisi üç kipte aynı); roller farklı tohum alır. Yalnız uygulamanın kendi üreteci (`coap_common.RNG`: istek boyutu, Observe kararı, aralıklar, fuzz) tohumlanır; token, MID ve anahtar üretimine dokunulmaz.
+
+**Session JSON ek alanları:** `client_seed_benign`, `client_seed_a2`, `git_commit`, `image_ids` (oturum başında; `run_matrix.sh` doldurur, yoksa `unknown`) ve `tcpdump_dropped` (oturum sonunda eklenir).
+
+**Toplu koşucu:** `testbed/run_matrix.sh liste.txt` (satır: `ATTACK MODE COOKIE PROFILE REP`, boş COOKIE için `-`). Biten oturumu atlar (`data/done_<id>.ok`), başarısızı bir kez yeniler, kesilince kaldığı yerden sürer. "Bitti" = etiket bu koşuya ait + `tcpdump_dropped == 0` + çıkarılan satır sayısı aralıkta (amplification 180–200, diğerleri 155–195).
 
 **Meşru Observe:** benign isteklerin (benign istemci ve A2 benign fazları, aynı kod) ve sınıf 2/3 saldırı isteklerinin %10'u Observe=0 taşır; sınıf 4 (observe) %100. Sunucu bildirim göndermez.
 

@@ -28,8 +28,8 @@ PROFILE=${PROFILE:-}
 REP=${REP:-}
 
 case "$ATTACK" in
-    amplification|fuzzing|reject|observe) ;;
-    *) die "ATTACK amplification|fuzzing|reject|observe olmali (verilen: '$ATTACK')" ;;
+    amplification|fuzzing|reject|observe|sham) ;;
+    *) die "ATTACK amplification|fuzzing|reject|observe|sham olmali (verilen: '$ATTACK')" ;;
 esac
 case "$MODE" in
     nosec)
@@ -50,10 +50,9 @@ esac
 # PROFILE = benign /time yanıt payload'ı (contracts/session.md). Sunucu uygular;
 # yanıt boyutu isteğin türüne ve gönderene BAKMAZ.
 #   p1: sabit 26 B (duyarlılık koşulu)   p2: U(16;48) B rastgele ASCII (ANA profil)
-#   p3: p2 + yanıt dolgusu (HENÜZ UYGULANMADI -> hata)
+#   p3: p2 + /time 2.05 ve 4.02 payload'ı 48 B'ye boşlukla dolgulanır (RQ5, H5)
 case "$PROFILE" in
-    p1|p2) ;;
-    p3) die "PROFILE=p3 (p2 + yanit dolgusu) henuz uygulanmadi" ;;
+    p1|p2|p3) ;;
     *) die "PROFILE p1|p2|p3 olmali (verilen: '$PROFILE')" ;;
 esac
 case "$REP" in
@@ -70,6 +69,13 @@ if [ -n "${ATTACK_START_OFFSET_S:-}" ] && [ "$ATTACK_START_OFFSET_S" != "$C_ATTA
     die "ATTACK_START_OFFSET_S=$ATTACK_START_OFFSET_S turetilen degerle celisiyor ($C_ATTACK_START_OFFSET_S)"
 fi
 ATTACK_START_OFFSET_S=$C_ATTACK_START_OFFSET_S
+
+# --- İstemci tohumları (makale 3.8): SHA-256("ATTACK|PROFILE|REP|rol"), 16 hex -----
+# MODE girmez (aynı istek dizisi üç kipte); roller farklı tohum alır. Yalnız
+# uygulamanın kendi rastgeleliği (istek boyutu, Observe kararı, aralıklar, fuzz) bu
+# tohumdan gelir; token, MID ve anahtar üretimine DOKUNULMAZ.
+CLIENT_SEED_BENIGN=$(printf '%s' "$ATTACK|$PROFILE|$REP|benign" | sha256sum | cut -c1-16)
+CLIENT_SEED_A2=$(printf '%s' "$ATTACK|$PROFILE|$REP|a2" | sha256sum | cut -c1-16)
 [ $((ATTACK_START_OFFSET_S + ATTACK_DURATION_S)) -le "$SESSION_DURATION_S" ] \
     || die "ATTACK_START_OFFSET_S + ATTACK_DURATION_S > SESSION_DURATION_S"
 
@@ -80,6 +86,7 @@ LABELS_FILE="/data/labels_${SESSION_ID}.json"
 SESSION_FILE="/data/session_${SESSION_ID}.json"
 FEATURES_FILE="/data/features_${SESSION_ID}.csv"
 
+export CLIENT_SEED_BENIGN CLIENT_SEED_A2
 export SESSION_DURATION_S ATTACK_START_OFFSET_S ATTACK_DURATION_S WINDOW_S \
        ATTACK MODE COOKIE PROFILE REP MODE_TAG SERVER_PORT COAP_SCHEME \
        SESSION_ID PCAP_FILE LABELS_FILE SESSION_FILE FEATURES_FILE

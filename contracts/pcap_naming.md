@@ -1,8 +1,8 @@
 pcap_<saldiri>_<mod>_<profil>_<tekrar>.pcap
 
-<saldiri>: amplification | fuzzing | reject | observe
+<saldiri>: amplification | fuzzing | reject | observe | sham
 <mod>: nosec | oscore | dtls-cookie-off | dtls-cookie-on
-<profil>: p1 | p2 | p3 (p3 henüz uygulanmadı; anlam: session.md)
+<profil>: p1 | p2 | p3 (anlam: session.md)
 <tekrar>: r1…r40
 
 Ad elle yazılmaz: ATTACK, MODE, COOKIE, PROFILE ve REP'ten testbed/common/session.sh türetir (bkz. session.md).

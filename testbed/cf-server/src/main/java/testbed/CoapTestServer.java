@@ -11,6 +11,7 @@ import java.util.Arrays;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.eclipse.californium.core.CoapResource;
 import org.eclipse.californium.core.CoapServer;
@@ -19,6 +20,8 @@ import org.eclipse.californium.core.coap.Option;
 import org.eclipse.californium.core.coap.OptionNumberRegistry;
 import org.eclipse.californium.core.config.CoapConfig;
 import org.eclipse.californium.core.network.CoapEndpoint;
+import org.eclipse.californium.core.network.serialization.UdpDataParser;
+import org.eclipse.californium.core.network.serialization.UdpDataSerializer;
 import org.eclipse.californium.core.server.resources.CoapExchange;
 import org.eclipse.californium.elements.config.Configuration;
 import org.eclipse.californium.scandium.DTLSConnector;
@@ -69,19 +72,22 @@ public class CoapTestServer {
     static volatile boolean oscoreOnly = false;
 
     /** Bilinmeyen KRİTİK option -> 4.02 Bad Option (RFC 7252 §5.4.1), KİPTEN BAĞIMSIZ.
-     *  NoSec/DTLS'te Californium'un ayrıştırıcısı bunu zaten reddeder ve buraya hiç
-     *  gelinmez; OSCORE'da cf-oscore iç option'ları varsayılan ayarlı UdpDataParser ile
-     *  çözdüğü için reddetmez -> denetim burada, çözülmüş istekte yapılır. Tanı metni
+     *  İter 10: endpoint'lere üç kipte de cf-oscore'un içeride kullandığı ayrıştırıcı
+     *  (new UdpDataParser()) verilir; bilinmeyen kritik option ayrıştırıcıdan geçer ve
+     *  ÜÇ KİPTE DE reddi bu denetim yapar (tek işlem yolu; REJECT_CRIT sayacı loglanır). Tanı metni
      *  NoSec'te kütüphanenin döndürdüğüyle bayt bayt aynıdır (iter 8 NoSec pcap'inden
      *  okundu: option'sız, Content-Format'sız). Desteklenen kritik option'lar (Uri-*,
      *  OSCORE, Block, If-*, Accept, Proxy-*) OptionSet'in kendi alanlarında tutulur ve
      *  getOthers()'a düşmez, yani reddedilmez. (RQ1, H5) */
+    static final AtomicLong REJECT_CRIT = new AtomicLong();
+
     static boolean rejectIfUnknownCritical(CoapExchange exchange) {
         for (Option o : exchange.advanced().getRequest().getOptions().getOthers()) {
             int num = o.getNumber();
             if (OptionNumberRegistry.isCritical(num)) {
-                exchange.respond(ResponseCode.BAD_OPTION,
-                        ("Unknown critical option " + num + " is not supported!").getBytes(StandardCharsets.US_ASCII));
+                REJECT_CRIT.incrementAndGet();
+                exchange.respond(ResponseCode.BAD_OPTION, padIfP3(
+                        ("Unknown critical option " + num + " is not supported!").getBytes(StandardCharsets.US_ASCII)));
                 return true;
             }
         }
@@ -99,20 +105,31 @@ public class CoapTestServer {
     /** Benign /time yanıt payload profili (PROFILE, contracts/session.md).
      *  p1: sabit 26 B (ISO zaman damgası; duyarlılık koşulu).
      *  p2: her yanıtta U(16;48) B rastgele yazdırılabilir ASCII (ANA profil).
-     *  p3 (dolgu) henüz yok; session.sh onu zaten reddeder.
+     *  p3: p2 + yanıt dolgusu: /time 2.05 ve 4.02 payload'ı 48 B'ye boşlukla tamamlanır
+     *      (ek option yok; payload kodlanmadan, yani OSCORE/DTLS şifrelemesinden ÖNCE).
+     *      /large dolgulanmaz. (RQ5, H5)
      *  Boyut isteğin türüne (Observe vb.) veya gönderene BAKMAZ. */
     static final String PROFILE = System.getenv().getOrDefault("PROFILE", "p1").toLowerCase();
     static final int P2_MIN = 16, P2_MAX = 48;
+    static final int P3_PAD_TO = 48;
+
+    static byte[] padIfP3(byte[] b) {
+        if (!"p3".equals(PROFILE) || b.length >= P3_PAD_TO) return b;
+        byte[] out = Arrays.copyOf(b, P3_PAD_TO);
+        Arrays.fill(out, b.length, P3_PAD_TO, (byte) ' ');
+        return out;
+    }
 
     static byte[] timePayload() {
         switch (PROFILE) {
             case "p1":
                 return LocalDateTime.now().format(ISO_MICROS).getBytes(StandardCharsets.US_ASCII);
-            case "p2": {
+            case "p2":
+            case "p3": {
                 ThreadLocalRandom r = ThreadLocalRandom.current();
                 byte[] b = new byte[r.nextInt(P2_MIN, P2_MAX + 1)];
                 for (int i = 0; i < b.length; i++) b[i] = (byte) r.nextInt(0x21, 0x7F);
-                return b;
+                return padIfP3(b);
             }
             default:
                 throw new IllegalStateException("Desteklenmeyen PROFILE: " + PROFILE);
@@ -204,6 +221,7 @@ public class CoapTestServer {
                 endpoint = new CoapEndpoint.Builder()
                         .setConfiguration(cfg)
                         .setInetSocketAddress(new InetSocketAddress(5683))
+                        .setDataSerializerAndParser(new UdpDataSerializer(), new UdpDataParser())
                         .build();
                 info = "NoSec, 5683/udp";
             }
@@ -232,6 +250,7 @@ public class CoapTestServer {
                 endpoint = new CoapEndpoint.Builder()
                         .setConfiguration(cfg)
                         .setInetSocketAddress(new InetSocketAddress(5683))
+                        .setDataSerializerAndParser(new UdpDataSerializer(), new UdpDataParser())
                         .build();
                 info = "OSCORE, 5683/udp (AES-128-CCM-8, HKDF-SHA-256)";
             }
@@ -248,6 +267,7 @@ public class CoapTestServer {
                 endpoint = new CoapEndpoint.Builder()
                         .setConfiguration(cfg)
                         .setConnector(new DTLSConnector(dtls))
+                        .setDataSerializerAndParser(new UdpDataSerializer(), new UdpDataParser())
                         .build();
                 info = "DTLS PSK, 5684/udp, cookie=" + (useHvr ? "on" : "off");
             }
@@ -265,12 +285,18 @@ public class CoapTestServer {
         // Tanı: /time üzerindeki gözlem ilişkisi sayısı (yalnız log; trafiğe etkisi yok).
         Thread obsLog = new Thread(() -> {
             int last = -1;
+            long lastRej = -1;
             while (true) {
                 try { Thread.sleep(10_000); } catch (InterruptedException e) { return; }
                 int n = time.getObserverCount();
                 if (n != last) {
                     System.out.println("OBSERVE_RELATIONS /time=" + n);
                     last = n;
+                }
+                long rj = REJECT_CRIT.get();
+                if (rj != lastRej) {   // F1: reddin hangi yoldan geldiğinin sayacı
+                    System.out.println("REJECT_CRIT_COUNT=" + rj);
+                    lastRej = rj;
                 }
             }
         }, "observe-log");
