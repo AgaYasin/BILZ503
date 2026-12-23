@@ -13,9 +13,10 @@ ATTACK ortam değişkeni saldırı sınıfını seçer:
                   B-özniteliklerinde). NoSec'te B ile görünür, DTLS'te payload
                   şifreli olduğu için görünmez.
   reject        : SUNUCU-REDDİ (sınıf 3). Benign hız ve istek boyutuna eşli, ama
-                  sunucunun 4.02 Bad Option ile REDDETTİĞİ istekler; sırayla iki
-                  varyant: (i) 9 baytlık ETag (RFC 7252 sınırı 1-8), (ii) bilinmeyen
-                  KRİTİK option (tek numara). Sinyal yanıt kodunda/boyutunda (H5).
+                  bilinmeyen KRİTİK option (71) taşıyan ve sunucunun üç kipte de 4.02
+                  Bad Option ile REDDETTİĞİ istekler. Sinyal yanıt kodunda/boyutunda (H5).
+                  (ETag varyantı iter 9'da çıkarıldı: elective, RFC 7252 §5.4.3'e göre
+                  yok sayılmalı; 4.02 kütüphaneye özgüydü.)
   observe       : yetkisiz Observe kaydı (sınıf 4), %100 Observe=0.
 
 Sınıf 2 ve 3 istekleri de benign gibi %10 olasılıkla Observe=0 taşır (maybe_observe):
@@ -31,7 +32,7 @@ import aiocoap
 from aiocoap import GET, Message
 from aiocoap.numbers.optionnumbers import OptionNumber
 
-from coap_common import env, maybe_observe, run_a2, time_request, uri
+from coap_common import env, maybe_observe, run_a2, time_request, tracked_request, uri
 
 ATTACK = env("ATTACK")
 
@@ -56,7 +57,7 @@ async def amp_worker(ctx, clock, next_slot):
         try:
             req = Message(code=GET, uri=uri(f"/large?n={RESP}"),
                           transport_tuning=aiocoap.Unreliable)
-            await asyncio.wait_for(ctx.request(req).response, timeout=5)
+            await tracked_request(ctx, req, timeout=5)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -112,7 +113,7 @@ async def fuzz_loop(ctx, clock):
     while True:
         try:
             req = time_request(fuzz_options(i) + maybe_observe())
-            await asyncio.wait_for(ctx.request(req).response, timeout=5)
+            await tracked_request(ctx, req, timeout=5)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -133,9 +134,7 @@ REJECT_CRIT_OPT = 71
 
 
 def reject_options(i):
-    """i. reddedilen istek: çift i -> 9 baytlık ETag, tek i -> bilinmeyen kritik option."""
-    if i % 2 == 0:
-        return [OptionNumber.ETAG.create_option(value=b"\x01" * 9)]
+    """Reddedilen istek: bilinmeyen kritik option 71 (her istekte aynı)."""
     return [OptionNumber(REJECT_CRIT_OPT).create_option(value=b"\x01")]
 
 
@@ -145,7 +144,7 @@ async def reject_loop(ctx, clock):
     while True:
         try:
             req = time_request(reject_options(i) + maybe_observe())
-            await asyncio.wait_for(ctx.request(req).response, timeout=5)
+            await tracked_request(ctx, req, timeout=5)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -170,7 +169,7 @@ async def observe_loop(ctx, clock):
     while True:
         try:
             req = time_request([OptionNumber.OBSERVE.create_option(value=0)])
-            await asyncio.wait_for(ctx.request(req).response, timeout=5)
+            await tracked_request(ctx, req, timeout=5)
         except asyncio.CancelledError:
             raise
         except Exception:

@@ -4,6 +4,7 @@ kodu kullanır, böylece A2'nin benign fazı tanım gereği benign desenle aynı
 Bütün oturum değerleri session.sh'ın türettiği ortam değişkenlerinden gelir.
 """
 import asyncio
+import collections
 import json
 import os
 import pathlib
@@ -27,6 +28,28 @@ SIZE_MIN, SIZE_MAX = 50, 110
 # isteklerin ve sınıf 2/3 saldırı isteklerinin bu oranı Observe=0 taşır. Böylece
 # Observe'ün VARLIĞI da YOKLUĞU da etiketi ele vermez (sınıf 4 hariç: %100).
 OBSERVE_P = 0.10
+
+
+# Saldırı döngüsü sayaçları (iter 9, tanı): gönderilen / yanıtlanan / hata alan istek
+# ve hata türü. Trafiği DEĞİŞTİRMEZ; yalnız sayar. run_a2 oturum sonunda tek satır basar.
+ATTACK_STATS = {"sent": 0, "responded": 0, "errors": collections.Counter(),
+                "codes": collections.Counter()}
+
+
+async def tracked_request(ctx, req, timeout):
+    """ctx.request(req).response'u bekler ve sonucu sayar. Hata yutulur (döngüler
+    eskiden de yutuyordu); iptal yukarı iletilir."""
+    ATTACK_STATS["sent"] += 1
+    try:
+        resp = await asyncio.wait_for(ctx.request(req).response, timeout=timeout)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        ATTACK_STATS["errors"][type(e).__name__] += 1
+        return None
+    ATTACK_STATS["responded"] += 1
+    ATTACK_STATS["codes"][str(resp.code)] += 1
+    return resp
 
 
 def maybe_observe():
@@ -240,6 +263,10 @@ async def run_a2(attack_factory, attack_class):
         t.cancel()
     await asyncio.gather(*tasks, return_exceptions=True)
     real_end = time.time()
+    st_ = ATTACK_STATS
+    print(f"A2_SALDIRI_OZET sinif={attack_class} gonderilen={st_['sent']} yanitlanan={st_['responded']} "
+          f"hata={sum(st_['errors'].values())} hata_turleri={dict(st_['errors'])} "
+          f"yanit_kodlari={dict(st_['codes'])} (fark=iptalde ucusta)", flush=True)
 
     rec = [{
         "session_id": env("SESSION_ID"), "mode": env("MODE_TAG"),

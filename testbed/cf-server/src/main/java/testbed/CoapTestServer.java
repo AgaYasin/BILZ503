@@ -15,6 +15,8 @@ import java.util.concurrent.ThreadLocalRandom;
 import org.eclipse.californium.core.CoapResource;
 import org.eclipse.californium.core.CoapServer;
 import org.eclipse.californium.core.coap.CoAP.ResponseCode;
+import org.eclipse.californium.core.coap.Option;
+import org.eclipse.californium.core.coap.OptionNumberRegistry;
 import org.eclipse.californium.core.config.CoapConfig;
 import org.eclipse.californium.core.network.CoapEndpoint;
 import org.eclipse.californium.core.server.resources.CoapExchange;
@@ -66,6 +68,26 @@ public class CoapTestServer {
      *  İstemci guard'ıyla birlikte iki taraflı düz-metin guard'ı (charter açık iş #3). */
     static volatile boolean oscoreOnly = false;
 
+    /** Bilinmeyen KRİTİK option -> 4.02 Bad Option (RFC 7252 §5.4.1), KİPTEN BAĞIMSIZ.
+     *  NoSec/DTLS'te Californium'un ayrıştırıcısı bunu zaten reddeder ve buraya hiç
+     *  gelinmez; OSCORE'da cf-oscore iç option'ları varsayılan ayarlı UdpDataParser ile
+     *  çözdüğü için reddetmez -> denetim burada, çözülmüş istekte yapılır. Tanı metni
+     *  NoSec'te kütüphanenin döndürdüğüyle bayt bayt aynıdır (iter 8 NoSec pcap'inden
+     *  okundu: option'sız, Content-Format'sız). Desteklenen kritik option'lar (Uri-*,
+     *  OSCORE, Block, If-*, Accept, Proxy-*) OptionSet'in kendi alanlarında tutulur ve
+     *  getOthers()'a düşmez, yani reddedilmez. (RQ1, H5) */
+    static boolean rejectIfUnknownCritical(CoapExchange exchange) {
+        for (Option o : exchange.advanced().getRequest().getOptions().getOthers()) {
+            int num = o.getNumber();
+            if (OptionNumberRegistry.isCritical(num)) {
+                exchange.respond(ResponseCode.BAD_OPTION,
+                        ("Unknown critical option " + num + " is not supported!").getBytes(StandardCharsets.US_ASCII));
+                return true;
+            }
+        }
+        return false;
+    }
+
     static boolean rejectIfPlaintext(CoapExchange exchange) {
         if (oscoreOnly && !exchange.advanced().getRequest().getOptions().hasOscore()) {
             exchange.respond(ResponseCode.UNAUTHORIZED);
@@ -110,7 +132,7 @@ public class CoapTestServer {
 
         @Override
         public void handleGET(CoapExchange exchange) {
-            if (rejectIfPlaintext(exchange)) return;
+            if (rejectIfPlaintext(exchange) || rejectIfUnknownCritical(exchange)) return;
             // byte[] sürümü: String sürümü Content-Format ekler, aiocoap eklemiyor
             exchange.respond(ResponseCode.CONTENT, timePayload());
         }
@@ -121,7 +143,7 @@ public class CoapTestServer {
 
         @Override
         public void handleGET(CoapExchange exchange) {
-            if (rejectIfPlaintext(exchange)) return;
+            if (rejectIfPlaintext(exchange) || rejectIfUnknownCritical(exchange)) return;
             int n = 256;
             for (String q : exchange.getRequestOptions().getUriQuery()) {
                 if (q.startsWith("n=")) {
