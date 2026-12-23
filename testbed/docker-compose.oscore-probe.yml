@@ -1,0 +1,66 @@
+# OSCORE interop probe: aiocoap istemci <-> Californium OSCORE sunucusu.
+# Tekrarlanabilir kontrol (charter açık iş #3). Ana oturum dosyalarıyla çakışmaz.
+#
+#   docker compose -f docker-compose.oscore-probe.yml up --build --abort-on-container-exit --exit-code-from oscore-probe
+#   OBSERVE=1 docker compose -f docker-compose.oscore-probe.yml up --build --abort-on-container-exit --exit-code-from oscore-probe
+#   docker compose -f docker-compose.oscore-probe.yml down
+#
+# Beklenen: "SONUC: 5/5 basarili". data/pcap_oscore_probe.pcap'te istekler dışta
+# OSCORE option(9) taşımalı; Uri-Path/Uri-Query görünmemeli.
+x-oscore-env: &oscore-env
+  MODE: oscore
+  COAP_SCHEME: coap
+  SERVER_PORT: "5683"
+
+services:
+  coap-server:
+    build: ./cf-server
+    image: testbed-coap-server
+    container_name: oscore-probe-server
+    command: ["java", "-cp", "app.jar:lib/*", "testbed.CoapTestServer"]
+    environment: *oscore-env
+    secrets: [oscore_master_secret]
+    networks:
+      probe_net:
+        ipv4_address: 172.31.0.10
+
+  capture:
+    build: ./capture
+    image: testbed-capture
+    container_name: oscore-probe-capture
+    depends_on: [coap-server]
+    network_mode: "service:coap-server"
+    cap_add: ["NET_RAW", "NET_ADMIN"]
+    volumes:
+      - ./data:/data
+    entrypoint: ["sh", "-c", "sleep 2 && exec tcpdump -i eth0 -B 65536 -w /data/pcap_oscore_probe.pcap 'udp port 5683'"]
+
+  oscore-probe:
+    build:
+      context: .
+      dockerfile: client/Dockerfile
+    image: testbed-iot-node
+    container_name: oscore-probe-client
+    depends_on: [coap-server, capture]
+    command: ["python", "-u", "oscore_probe_client.py"]
+    environment:
+      <<: *oscore-env
+      COAP_SERVER: coap-server
+      OSCORE_SENDER_ID: "01"
+      REQUESTS: "5"
+      OBSERVE: ${OBSERVE:-0}
+    secrets: [oscore_master_secret]
+    networks:
+      probe_net:
+        ipv4_address: 172.31.0.20
+
+secrets:
+  oscore_master_secret:
+    file: ./secrets/oscore_master_secret
+
+networks:
+  probe_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/16

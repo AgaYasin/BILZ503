@@ -61,11 +61,24 @@ public class CoapTestServer {
     /** Python datetime.isoformat() ile aynı: mikro saniye, 26 karakter. */
     private static final DateTimeFormatter ISO_MICROS = DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSSSSS");
 
+    /** oscore modunda true: OSCORE option'sız (düz metin) istek 4.01 ile reddedilir.
+     *  İstemci guard'ıyla birlikte iki taraflı düz-metin guard'ı (charter açık iş #3). */
+    static volatile boolean oscoreOnly = false;
+
+    static boolean rejectIfPlaintext(CoapExchange exchange) {
+        if (oscoreOnly && !exchange.advanced().getRequest().getOptions().hasOscore()) {
+            exchange.respond(ResponseCode.UNAUTHORIZED);
+            return true;
+        }
+        return false;
+    }
+
     static class TimeResource extends CoapResource {
         TimeResource() { super("time"); }
 
         @Override
         public void handleGET(CoapExchange exchange) {
+            if (rejectIfPlaintext(exchange)) return;
             // byte[] sürümü: String sürümü Content-Format ekler, aiocoap eklemiyor
             exchange.respond(ResponseCode.CONTENT,
                     LocalDateTime.now().format(ISO_MICROS).getBytes(StandardCharsets.US_ASCII));
@@ -77,6 +90,7 @@ public class CoapTestServer {
 
         @Override
         public void handleGET(CoapExchange exchange) {
+            if (rejectIfPlaintext(exchange)) return;
             int n = 256;
             for (String q : exchange.getRequestOptions().getUriQuery()) {
                 if (q.startsWith("n=")) {
@@ -158,6 +172,7 @@ public class CoapTestServer {
                     }
                     // OSCORE katmanını varsayılan CoAP yığını yap (yalnız bu modda).
                     OSCoreCoapStackFactory.useAsDefault(db);
+                    oscoreOnly = true;
                 } catch (Exception e) {
                     throw new IllegalStateException("OSCORE context kurulamadi", e);
                 }

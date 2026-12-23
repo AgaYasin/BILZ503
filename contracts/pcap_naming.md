@@ -1,7 +1,7 @@
 pcap_<saldiri>_<mod>_<profil>_<tekrar>.pcap
 
-<saldiri>: amplification | fuzzing
-<mod>: nosec | oscore | dtls-cookie-off | dtls-cookie-on (oscore henüz yok)
+<saldiri>: amplification | fuzzing | observe
+<mod>: nosec | oscore | dtls-cookie-off | dtls-cookie-on
 <profil>: p1 | p2 | p3 (dikey dilimde yalnızca p1)
 <tekrar>: r1…r5 (dikey dilimde yalnızca r1)
 

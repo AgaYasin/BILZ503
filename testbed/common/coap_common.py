@@ -135,10 +135,27 @@ async def make_context():
             {f"coaps://{SERVER}/*": {"dtls": {"psk": load_psk(), "client-identity": PSK_IDENTITY}}}
         )
     elif MODE == "oscore":
+        assert_oscore_transport(ctx)
         ctx.client_credentials.load_from_dict(
             {f"coap://{SERVER}/*": {"oscore": {"basedir": build_oscore_basedir()}}}
         )
     return ctx
+
+
+def assert_oscore_transport(ctx):
+    """OSCORE düz-metin guard'ı (charter açık iş #3). aiocoap OSCORE transport'u
+    yalnız TÜM oscore modülleri (cbor2, cryptography, filelock, ge25519, lakers)
+    varsa yüklenir; yüklenmezse istemci HATA VERMEDEN düz metin gönderir ve bu
+    sahte-OSCORE veri kirliliği yaratır. Burada çalışma anında kontrol edilir;
+    eksikse oturum başlamadan durur. (Sunucu da oscore modunda OSCORE'suz isteği
+    4.01 ile reddeder: iki taraflı guard.)"""
+    from aiocoap.defaults import oscore_missing_modules
+    missing = oscore_missing_modules()
+    if missing:
+        sys.exit(f"OSCORE GUARD: eksik modül {missing} -> istemci düz metin gönderirdi; durduruldu")
+    from aiocoap.transports.oscore import TransportOSCORE
+    if not any(isinstance(t, TransportOSCORE) for t in ctx.request_interfaces):
+        sys.exit("OSCORE GUARD: TransportOSCORE yüklenmedi -> istemci düz metin gönderirdi; durduruldu")
 
 
 def my_mac():

@@ -83,7 +83,12 @@ B_FEATURES = [
     "B_parse_ok", "B_code", "B_type", "B_opt_count", "B_opt_unknown_count",
     "B_opt_repeat_count", "B_opt_badlen_count", "B_uri_path_depth",
     "B_uri_path_len", "B_query_count", "B_payload_len",
+    "B_observe_present", "B_block_present",
 ]
+# Observe(6) ve Block1/Block2(27/23) için YALNIZ VARLIK okunur. Değerleri (Observe
+# sıra numarası, blok numarası) sayaç niteliğindedir ve H4 gereği OKUNMAZ.
+OBSERVE_OPT = 6
+BLOCK_OPTS = {23, 27}
 
 
 def parse_coap(payload):
@@ -94,6 +99,7 @@ def parse_coap(payload):
     except Exception:
         return None
     unknown = repeat = badlen = path_depth = path_len = query = 0
+    observe = block = 0
     seen = defaultdict(int)
     for o in m.opt.option_list():
         num = int(o.number)
@@ -109,12 +115,17 @@ def parse_coap(payload):
             path_len += vlen
         elif num == 15:  # URI_QUERY
             query += 1
+        if num == OBSERVE_OPT:   # yalnız varlık; değer (sayaç) okunmaz
+            observe = 1
+        if num in BLOCK_OPTS:    # yalnız varlık; blok numarası okunmaz
+            block = 1
     repeat = sum(c - 1 for n, c in seen.items() if c > 1 and n in NONREPEATABLE)
     return {"code": int(m.code), "type": int(m.mtype),
             "opt_count": sum(seen.values()), "opt_unknown": unknown,
             "opt_repeat": repeat, "opt_badlen": badlen,
             "uri_path_depth": path_depth, "uri_path_len": path_len,
-            "query_count": query, "payload_len": len(m.payload)}
+            "query_count": query, "payload_len": len(m.payload),
+            "observe": observe, "block": block}
 
 
 def b_features(n_pkts, parsed):
@@ -138,6 +149,8 @@ def b_features(n_pkts, parsed):
         "B_uri_path_len": mx("uri_path_len"),
         "B_query_count": mx("query_count"),
         "B_payload_len": mx("payload_len"),
+        "B_observe_present": mx("observe"),
+        "B_block_present": mx("block"),
     }
 
 

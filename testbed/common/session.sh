@@ -31,8 +31,8 @@ PROFILE=${PROFILE:-}
 REP=${REP:-}
 
 case "$ATTACK" in
-    amplification|fuzzing) ;;
-    *) die "ATTACK amplification|fuzzing olmali (verilen: '$ATTACK')" ;;
+    amplification|fuzzing|observe) ;;
+    *) die "ATTACK amplification|fuzzing|observe olmali (verilen: '$ATTACK')" ;;
 esac
 case "$MODE" in
     nosec)

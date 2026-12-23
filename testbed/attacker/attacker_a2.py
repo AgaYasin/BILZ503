@@ -117,7 +117,32 @@ def fuzzing_factory(ctx, clock):
     return [asyncio.create_task(fuzz_loop(ctx, clock))]
 
 
-FACTORIES = {"amplification": amplification_factory, "fuzzing": fuzzing_factory}
+# --- Yetkisiz Observe kaydı (dış-katman sinyali) -------------------------------
+# Ele geçirilmiş düğüm /time'a Observe=0 (kayıt) içeren GET'ler gönderir; benign
+# Observe KULLANMAZ. Hız benign ile aynı (U(0.5,2.0)), boyut time_request ile eşli
+# (Observe option'ın baytları telafi edilir). Tek yapısal fark Observe option'ının
+# VARLIĞI. OSCORE Observe'ü DIŞ katmanda açık bırakır (ve dış kodu FETCH yapar),
+# DTLS hepsini gizler -> sinyal NoSec+OSCORE'da görünür, DTLS'te gizli olmalı.
+async def observe_loop(ctx, clock):
+    import random
+    while True:
+        try:
+            req = time_request([OptionNumber.OBSERVE.create_option(value=0)])
+            await asyncio.wait_for(ctx.request(req).response, timeout=5)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+        await asyncio.sleep(random.uniform(0.5, 2.0))
+
+
+def observe_factory(ctx, clock):
+    print("A2 ele gecirildi: yetkisiz Observe kaydi (/time, Observe=0, benign hizinda)", flush=True)
+    return [asyncio.create_task(observe_loop(ctx, clock))]
+
+
+FACTORIES = {"amplification": amplification_factory, "fuzzing": fuzzing_factory,
+             "observe": observe_factory}
 
 
 async def main():
