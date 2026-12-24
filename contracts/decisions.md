@@ -227,3 +227,33 @@ Karar 11.2a: Oturum öncesi ısınma (feat/warmup-gate). Charter "Isınma [D]"; 
  - Benign ve A2 tam istek dizisi iter 10'daki aynı REP ile bayt bayt aynı; RNG kaymadı.
  - Yanıt boyutu p2 dağılımında (sunucu değişmedi).
 (3) Kapı öncesi iter 10'un sham dosyaları data/archive_i10'a kopyalandı; done işaretleri ve logları taşındı.
+
+Karar 11.2b: Kapı, sham p2 r1–r10 × 3 kip, ısınmalı (feat/warmup-gate). Kural 8 (kapı), kural 6; H3, H1a, H1b'nin şifreli hücreleri, RQ1. Pilot, bulgu değil.
+Ölçüt (spec'te sabit, sonuç görüldükten sonra değiştirilmedi): aynı düğüm, RF, A ve A+M+B için üç kipin her birinde oturum ortalaması AUROC 0,44–0,56.
+Koşu:
+ - 30 oturum (r1–r3 ısınmayla yeniden), commit dcf462eb7c09.
+ - İmajlar: coap-server=86d1301cfe5a, capture=9d075484a059, iot-node=45fff6bcb1c1, pipeline=bf7348165ad6.
+ - 30/30 ilk denemede bitti, düşen paket 0, satır 167–178; oturum başına 138–139 s, 30 oturum 70 dk.
+Araç: pipeline/gate_sham.py (leave-one-REP-out, evaluate.py ile aynı RF ve tohum; %95 GA oturum bootstrap, 1000).
+Kapı tablosu (ortalama [GA]; A / M+B / A+M+B):
+  nosec  0,539 [0,508–0,571] / 0,503 [0,485–0,519] / 0,554 [0,520–0,587]
+  oscore 0,584 [0,559–0,611] / 0,504 [0,487–0,517] / 0,618 [0,590–0,644]
+  dtls   0,474 [0,440–0,503] / 0,500 [0,500–0,500] / 0,470 [0,434–0,502]
+Oturum başına AUROC (r1..r10):
+  nosec  A      0,488 0,529 0,615 0,594 0,532 0,549 0,512 0,511 0,611 0,453
+  nosec  A+M+B  0,512 0,549 0,631 0,608 0,513 0,597 0,538 0,525 0,607 0,456
+  oscore A      0,625 0,584 0,649 0,575 0,541 0,533 0,554 0,651 0,592 0,539
+  oscore A+M+B  0,625 0,620 0,672 0,668 0,588 0,578 0,606 0,674 0,631 0,519
+  dtls   A      0,524 0,522 0,502 0,510 0,497 0,354 0,443 0,447 0,513 0,424
+  dtls   A+M+B  0,518 0,522 0,502 0,503 0,481 0,367 0,424 0,427 0,542 0,414
+  (M+B: nosec 0,440–0,533, oscore 0,441–0,530, dtls hepsi 0,500.)
+KAPI GEÇMEDİ: 4/6 hücre aralıkta; OSCORE A (0,584) ve A+M+B (0,618) dışarıda. Spec gereği DUR: 11.3'e başlanmadı. Aralık genişletilmedi, oturum eklenmedi, öznitelik çıkarılmadı.
+11.1a–d yeni veriyle (sham p2 r1–r10; fuzzing verisi ısınmasız olduğundan dahil değil). Araç diag_warmup.py.
+ a) En uzak tek öznitelik yine A_iat_mean ve A_duration (aynı değer): NoSec 0,42, OSCORE 0,37, DTLS 0,44 (iter 10: 0,39/0,34/0,34). Medyan (A2-benign/saldırı) 0,353/0,332, 0,552/0,495, 0,560/0,545 ms. Boyut öznitelikleri 0,47–0,53.
+ b) Gecikme seyri (medyan ms, A2, 0-20 ... 100-120 s): NoSec 0,37 / 0,35 / 0,34 / 0,33 / 0,32 / 0,33; OSCORE 0,63 / 0,53 / 0,49 / 0,49 / 0,49 / 0,46; DTLS 0,59 / 0,55 / 0,52 / 0,54 / 0,54 / 0,53. Benign aynı seyirde. İlk dilimde %90 değeri OSCORE'da 0,94 ms (iter 10'da 2,7–3,0 ms).
+ c) A grubu RF (olduğu gibi / gecikme çıkarılmış / ilk 30 s çıkarılmış): NoSec 0,54/0,49/0,48; OSCORE 0,58/0,50/0,49; DTLS 0,47/0,48/0,49.
+ d) "İlk yarı" tahmini: A 0,57 / 0,66 / 0,52; A+M+B 0,58 / 0,70 / 0,51 (NoSec/OSCORE/DTLS). Iter 10'da A 0,75/0,80/0,64.
+Okuma (teşhis, bulgu değil):
+ - Isınma kaymayı küçülttü ama OSCORE'da bitirmedi. OSCORE'da gecikme 120 s boyunca yaklaşık 0,63'ten 0,46 ms'ye iniyor; ayrım gecikme öznitelikleri çıkarılınca (0,50) ve ilk 30 s çıkarılınca (0,49) kayboluyor.
+ - OSCORE A+M+B'nin A'dan yüksek olması (0,618 > 0,584, M+B tek başına 0,504) ve "ilk yarı" tahmininin A+M+B ile artması (0,66 -> 0,70) açıklanmadı.
+Değişiklik: pipeline/gate_sham.py eklendi ve Dockerfile'a girdi. Ana hatta kod veya öznitelik değişikliği yok. Sonuçlar data/results/i11_gate ve i11_diag_post'ta (commit edilmez).
