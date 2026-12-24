@@ -1,0 +1,16 @@
+# iter 12.1 kucuk deneme: 5 sinif x 3 kip x r1 (bloklu cizelge)
+amplification nosec - p2 r1
+amplification oscore - p2 r1
+amplification dtls on p2 r1
+fuzzing nosec - p2 r1
+fuzzing oscore - p2 r1
+fuzzing dtls on p2 r1
+reject nosec - p2 r1
+reject oscore - p2 r1
+reject dtls on p2 r1
+observe nosec - p2 r1
+observe oscore - p2 r1
+observe dtls on p2 r1
+sham nosec - p2 r1
+sham oscore - p2 r1
+sham dtls on p2 r1

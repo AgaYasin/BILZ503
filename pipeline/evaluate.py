@@ -14,7 +14,8 @@ Protokoller (RQ4, H4):
   ara       : yalnız bölme değişmiş / yalnız S_ eklenmiş.
   near_boundary pencereleri bütün koşullarda dışarıda.
 AUROC oturum başına hesaplanıp ortalanır; %95 GA oturumlar üzerinden bootstrap. Birleşik
-(pooled) AUROC ek sütun. H3 ölçütü: GA üst sınırı ≤ 0,55 (3 oturumda hüküm YAZILMAZ).
+(pooled) AUROC ek sütun. İkincil "blok" (iter 12, yalnız rapor): aynı 1 s skorlarının 10 s'lik
+blok ortalaması üzerinden oturum başına AUROC, ortalanır. Pencere 1 s'ye sabit. H3 ölçütü: GA üst sınırı ≤ 0,55 (3 oturumda hüküm YAZILMAZ).
 Modeller: RF, LR, küçük MLP (ölçekleme yalnız eğitim katında). Ablasyon A, M, B, A+M, A+B,
 M+B, A+M+B. LOAO: üç sınıfla eğit, dördüncüyü görülmemiş REP'te sına (sham girmez).
 Kontroller: oturum içi etiket permütasyonu (hücre başına 200 yineleme, LR), tek öznitelik
@@ -72,7 +73,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("--data", default="/data")
 ap.add_argument("--out", default="/data/results")
 ap.add_argument("--profile", default="p2")
-ap.add_argument("--window", type=int, default=1, choices=[1, 5, 10])
+ap.add_argument("--window", type=int, default=1, choices=[1])   # iter 12: 1 s'ye sabit
 ap.add_argument("--seed", type=int, default=SEED)
 ap.add_argument("--boot", type=int, default=1000)
 ap.add_argument("--perm", type=int, default=N_PERM)
@@ -151,21 +152,37 @@ def per_session(pred):
     return np.array(rows)
 
 
+BLOCK_S = 10
+
+
+def block_auroc(pred):
+    """İkincil, yalnız rapor: oturum başına, 1 s skorlarının 10 s'lik blok ortalaması
+    üzerinden AUROC (blok etiketi = pencerelerinin etiketi; near_boundary zaten dışarıda)."""
+    if pred.empty or "win" not in pred:
+        return np.nan
+    b = pred.assign(blk=pred["win"] // BLOCK_S).groupby(["session_id", "blk"]).agg(
+        y=("y", "mean"), score=("score", "mean")).reset_index()
+    assert b["y"].isin([0, 1]).all(), "blok icinde karisik etiket"
+    v = [roc_auc_score(g["y"], g["score"]) for _, g in b.groupby("session_id") if g["y"].nunique() == 2]
+    return float(np.mean(v)) if v else np.nan
+
+
 def metrics(pred, seed, boot=None):
     """ANA: oturum başına AUROC ortalaması, %95 GA oturumlar üzerinden bootstrap.
-    EK: birleşik (pooled) AUROC."""
+    EK: birleşik (pooled) AUROC; ikincil blok düzeyi AUROC (blok)."""
     ps = per_session(pred)
     y, s = pred["y"].to_numpy(), pred["score"].to_numpy()
     pooled = roc_auc_score(y, s) if len(np.unique(y)) == 2 else np.nan
+    blok = block_auroc(pred)
     if len(ps) == 0:
         return dict(auroc=np.nan, lo=np.nan, hi=np.nan, prauc=np.nan, tpr1=np.nan,
-                    pooled=pooled, n_sess=0)
+                    pooled=pooled, blok=blok, n_sess=0)
     rng = np.random.default_rng(seed)
     b = args.boot if boot is None else boot
     means = [ps[rng.integers(0, len(ps), len(ps)), 0].mean() for _ in range(b)]
     lo, hi = np.percentile(means, [2.5, 97.5])
     return dict(auroc=ps[:, 0].mean(), lo=lo, hi=hi, prauc=ps[:, 1].mean(), tpr1=ps[:, 2].mean(),
-                pooled=pooled, n_sess=len(ps))
+                pooled=pooled, blok=blok, n_sess=len(ps))
 
 
 def cv_predict(d, cols, mname, split, seed, ycol="y"):
@@ -179,6 +196,7 @@ def cv_predict(d, cols, mname, split, seed, ycol="y"):
                 continue
             m = model(mname, seed).fit(tr[cols], tr[ycol])
             out.append(pd.DataFrame({"session_id": te["session_id"].to_numpy(), "y": te[ycol].to_numpy(),
+                                     "win": te["window_index"].to_numpy(),
                                      "score": m.predict_proba(te[cols])[:, 1]}))
     else:
         skf = StratifiedKFold(n_splits=len(REPS), shuffle=True, random_state=seed)
@@ -186,9 +204,10 @@ def cv_predict(d, cols, mname, split, seed, ycol="y"):
             tr, te = d.iloc[tri], d.iloc[tei]
             m = model(mname, seed).fit(tr[cols], tr[ycol])
             out.append(pd.DataFrame({"session_id": te["session_id"].to_numpy(), "y": te[ycol].to_numpy(),
+                                     "win": te["window_index"].to_numpy(),
                                      "score": m.predict_proba(te[cols])[:, 1]}))
     if not out:
-        return pd.DataFrame(columns=["session_id", "y", "score"])
+        return pd.DataFrame(columns=["session_id", "y", "win", "score"])
     return pd.concat(out, ignore_index=True)
 
 
@@ -226,6 +245,9 @@ save(abl, "ablation", "Denetimli AUROC, RF: oturum-basi ortalama [%95 GA]; ayni_
 pool = main.pivot_table(index=["attack", "mode"], columns=["negative", "group"], values="pooled")
 save(abl, "ablation", "Ayni tablo, birlesik (pooled) AUROC",
      pool[[(n, g) for n in NEGATIVES for g in ["A", "M+B", "A+M+B"]]].round(2))
+blk = main.pivot_table(index=["attack", "mode"], columns=["negative", "group"], values="blok")
+save(abl, "ablation", "Ikincil (yalniz rapor): blok duzeyi AUROC (10 s blok ortalamasi skor), RF",
+     blk[[(n, g) for n in NEGATIVES for g in ["A", "M+B", "A+M+B"]]].round(2))
 save(abl, "ablation", "Ayni dugum, ablasyon (RF, oturum-basi ortalama)",
      abl[(abl["model"] == "rf") & (abl["negative"] == "ayni_dugum")]
      .pivot_table(index=["attack", "mode"], columns="group", values="auroc")[ABLATION].round(2))

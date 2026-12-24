@@ -10,9 +10,11 @@ die() { echo "OTURUM HATASI: $*" >&2; exit 64; }
 C_SESSION_DURATION_S=120
 C_ATTACK_DURATION_S=60
 C_WINDOW_S=1.0
-# ATTACK_START_OFFSET_S sabit DEĞİL: aşağıda ATTACK|PROFILE|REP'ten türetilir.
+# Bloklu çizelge (iter 12): 120 s = 10 s'lik 12 blok = 3 dörtlü; blok deseni aşağıda
+# ATTACK|PROFILE|REP'ten türetilir. ATTACK_START_OFFSET_S KALKTI.
+C_BLOCK_S=10
 
-for v in SESSION_DURATION_S ATTACK_DURATION_S WINDOW_S; do
+for v in SESSION_DURATION_S ATTACK_DURATION_S WINDOW_S BLOCK_S; do
     eval "given=\${$v:-}"
     eval "fixed=\$C_$v"
     if [ -n "$given" ] && [ "$given" != "$fixed" ]; then
@@ -60,15 +62,25 @@ case "$REP" in
     *) die "REP r1..r40 olmali (verilen: '$REP')" ;;
 esac
 
-# --- Saldırı başlangıcı: 30..60 s, "ATTACK|PROFILE|REP"in SHA-256'sından ----------
-# MODE hash'e GİRMEZ: aynı tekrar üç kipte aynı zaman çizelgesini paylaşır
-# (eşleştirilmiş karşılaştırma, RQ1). Değer YALNIZ burada hesaplanır.
-_h=$(printf '%s' "$ATTACK|$PROFILE|$REP" | sha256sum | cut -c1-8)
-C_ATTACK_START_OFFSET_S=$((30 + 0x$_h % 31))
-if [ -n "${ATTACK_START_OFFSET_S:-}" ] && [ "$ATTACK_START_OFFSET_S" != "$C_ATTACK_START_OFFSET_S" ]; then
-    die "ATTACK_START_OFFSET_S=$ATTACK_START_OFFSET_S turetilen degerle celisiyor ($C_ATTACK_START_OFFSET_S)"
+# --- Bloklu çizelge (iter 12; kural 6): etiket oturum içi zamandan bağımsız -------
+# 12 blok = 3 dörtlü; her dörtlü B-S-S-B (bit 0) ya da S-B-B-S (bit 1). Dörtlü i'nin biti
+# SHA-256("ATTACK|PROFILE|REP")'in ilk baytının i. biti. MODE hash'e GİRMEZ: aynı tekrar üç
+# kipte aynı çizelgeyi paylaşır (eşleştirilmiş karşılaştırma, RQ1). Toplam saldırı 6 blok
+# = 60 s. Değer YALNIZ burada hesaplanır; ortamdan farklı verilirse hata.
+[ -z "${ATTACK_START_OFFSET_S:-}" ] || die "ATTACK_START_OFFSET_S kalkti (iter 12, bloklu cizelge)"
+_b=$((0x$(printf '%s' "$ATTACK|$PROFILE|$REP" | sha256sum | cut -c1-2)))
+C_BLOCK_PATTERN=""
+for _i in 0 1 2; do
+    if [ $(( (_b >> _i) & 1 )) -eq 0 ]; then C_BLOCK_PATTERN="${C_BLOCK_PATTERN}BSSB"
+    else C_BLOCK_PATTERN="${C_BLOCK_PATTERN}SBBS"; fi
+done
+if [ -n "${BLOCK_PATTERN:-}" ] && [ "$BLOCK_PATTERN" != "$C_BLOCK_PATTERN" ]; then
+    die "BLOCK_PATTERN=$BLOCK_PATTERN turetilen degerle celisiyor ($C_BLOCK_PATTERN)"
 fi
-ATTACK_START_OFFSET_S=$C_ATTACK_START_OFFSET_S
+BLOCK_PATTERN=$C_BLOCK_PATTERN
+_ns=$(printf '%s' "$BLOCK_PATTERN" | tr -cd 'S' | wc -c)
+[ ${#BLOCK_PATTERN} -eq $((SESSION_DURATION_S / BLOCK_S)) ] || die "blok sayisi SESSION_DURATION_S/BLOCK_S degil"
+[ $((_ns * BLOCK_S)) -eq "$ATTACK_DURATION_S" ] || die "S bloklarinin toplami ATTACK_DURATION_S degil"
 
 # --- İstemci tohumları (makale 3.8): SHA-256("ATTACK|PROFILE|REP|rol"), 16 hex -----
 # MODE girmez (aynı istek dizisi üç kipte); roller farklı tohum alır. Yalnız
@@ -76,8 +88,6 @@ ATTACK_START_OFFSET_S=$C_ATTACK_START_OFFSET_S
 # tohumdan gelir; token, MID ve anahtar üretimine DOKUNULMAZ.
 CLIENT_SEED_BENIGN=$(printf '%s' "$ATTACK|$PROFILE|$REP|benign" | sha256sum | cut -c1-16)
 CLIENT_SEED_A2=$(printf '%s' "$ATTACK|$PROFILE|$REP|a2" | sha256sum | cut -c1-16)
-[ $((ATTACK_START_OFFSET_S + ATTACK_DURATION_S)) -le "$SESSION_DURATION_S" ] \
-    || die "ATTACK_START_OFFSET_S + ATTACK_DURATION_S > SESSION_DURATION_S"
 
 # --- Türetilenler: SESSION_ID ve dosya adları yalnızca burada oluşur ----------
 SESSION_ID="${ATTACK}_${MODE_TAG}_${PROFILE}_${REP}"
@@ -87,7 +97,7 @@ SESSION_FILE="/data/session_${SESSION_ID}.json"
 FEATURES_FILE="/data/features_${SESSION_ID}.csv"
 
 export CLIENT_SEED_BENIGN CLIENT_SEED_A2
-export SESSION_DURATION_S ATTACK_START_OFFSET_S ATTACK_DURATION_S WINDOW_S \
+export SESSION_DURATION_S ATTACK_DURATION_S WINDOW_S BLOCK_S BLOCK_PATTERN \
        ATTACK MODE COOKIE PROFILE REP MODE_TAG SERVER_PORT COAP_SCHEME \
        SESSION_ID PCAP_FILE LABELS_FILE SESSION_FILE FEATURES_FILE
 

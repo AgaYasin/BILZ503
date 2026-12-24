@@ -1,4 +1,4 @@
-"""Sahte saldırı kapısı (iter 11.2, charter kural 8). Ölçüt önceden sabitlendi, sonuca göre DEĞİŞMEZ:
+"""Sahte saldırı kapısı (iter 11.2; iter 12'de kapı 2, aynı ölçüt; charter kural 8). Ölçüt önceden sabitlendi, sonuca göre DEĞİŞMEZ:
 aynı düğüm, RF, hem A hem A+M+B, üç kipin her birinde oturum ortalaması AUROC 0,44–0,56.
 
   docker compose --profile analysis run --rm --entrypoint python evaluate gate_sham.py \
@@ -6,7 +6,8 @@ aynı düğüm, RF, hem A hem A+M+B, üç kipin her birinde oturum ortalaması A
 
 Model, protokol ve metrik evaluate.py ile aynı: near_boundary dışarıda, negatif = A2'nin benign
 pencereleri, leave-one-REP-out, RF(200, random_state=seed), oturum başına AUROC ortalaması,
-%95 GA oturum bootstrap'ı (1000). M+B bilgi için yazılır, kapıya girmez.
+%95 GA oturum bootstrap'ı (1000). M+B bilgi için yazılır, kapıya girmez. Blok düzeyi (iter 12,
+yalnız rapor, kapıya girmez): aynı 1 s skorlarının 10 s'lik blok ortalaması üzerinden AUROC.
 """
 import argparse
 import glob
@@ -49,22 +50,29 @@ for m in MODES:
     d = d0[d0["mode"] == m]
     for g in ["A", "M+B", "A+M+B"]:
         cols = [c for x in g.split("+") for c in G[x]]
-        per = {}
+        per, blk_per = {}, {}
         for r in REPS:
             tr, te = d[d["repetition"] != r], d[d["repetition"] == r]
             assert not set(tr["repetition"]) & set(te["repetition"])
             if te.empty or tr["y"].nunique() < 2 or te["y"].nunique() < 2:
                 continue
             mdl = RandomForestClassifier(n_estimators=200, random_state=args.seed, n_jobs=-1).fit(tr[cols], tr["y"])
-            per[r] = roc_auc_score(te["y"], mdl.predict_proba(te[cols])[:, 1])
+            sc = mdl.predict_proba(te[cols])[:, 1]
+            per[r] = roc_auc_score(te["y"], sc)
+            b = te.assign(score=sc, blk=te["window_index"] // 10).groupby("blk").agg(y=("y", "mean"), score=("score", "mean"))
+            assert b["y"].isin([0, 1]).all(), "blok icinde karisik etiket"
+            if b["y"].nunique() == 2:
+                blk_per[r] = roc_auc_score(b["y"], b["score"])
         v = np.array([per[r] for r in REPS if r in per])
         rng = np.random.default_rng(args.seed)
         means = [v[rng.integers(0, len(v), len(v))].mean() for _ in range(args.boot)]
         lo, hi = np.percentile(means, [2.5, 97.5])
         ok = GATE_LO <= v.mean() <= GATE_HI
         rows.append({"mode": m, "grup": g, "n_oturum": len(v), "ort": v.mean(), "ga_alt": lo, "ga_ust": hi,
-                     "aralikta": ok, "kapiya_girer": g in GATE_GROUPS})
-        sess_rows.append({"mode": m, "grup": g, **{r: per.get(r, np.nan) for r in REPS}})
+                     "aralikta": ok, "kapiya_girer": g in GATE_GROUPS,
+                     "blok_ort": np.mean(list(blk_per.values())) if blk_per else np.nan})
+        sess_rows.append({"mode": m, "grup": g, "duzey": "pencere", **{r: per.get(r, np.nan) for r in REPS}})
+        sess_rows.append({"mode": m, "grup": g, "duzey": "blok", **{r: blk_per.get(r, np.nan) for r in REPS}})
 
 t = pd.DataFrame(rows)
 s = pd.DataFrame(sess_rows)

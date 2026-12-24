@@ -273,58 +273,125 @@ async def wait_for_session(timeout=60):
     sys.exit(f"Oturum dosyasi {timeout} sn icinde gelmedi: {path}")
 
 
-async def run_a2(attack_factory, attack_class):
-    """A2 iskeleti (tüm saldırı sınıfları ORTAK kullanır): benign faz -> saldırı
-    (ATTACK_DURATION_S) -> oturum sonuna kadar yeniden benign faz. Benign fazlar
-    benign_loop'un kendisidir, saldırı sonrası pencereler benign etiketlidir. attack_factory(ctx, clock) ->
-    saldırı fazında koşacak task listesi döndürür; süre dolunca iptal edilirler.
-    attack_class etiket JSON'una yazılır ve ATTACK ile tutarlı olmalıdır.
-    """
-    offset = int(env("ATTACK_START_OFFSET_S"))
-    duration = int(env("ATTACK_DURATION_S"))
+# --- Bloklu çizelge (iter 12; kural 6) ------------------------------------------------
+# Desen YALNIZ session.sh'ta hesaplanır (BLOCK_PATTERN, 12 karakter B/S, blok BLOCK_S sn).
+# A2, isteği gönderirken hangi blokta olduğuna bakar; blok yalnız isteğin İÇERİĞİNİ belirler.
+REQ_TIMEOUT_S = 10   # A2 istek zaman aşımı: iki blok türünde AYNI (benign istemciyle de aynı)
+
+
+def block_pattern(sess):
+    pat, bs = env("BLOCK_PATTERN"), int(env("BLOCK_S"))
+    assert sess["block_pattern"] == pat and int(sess["block_s"]) == bs, (sess.get("block_pattern"), pat)
+    return pat, bs
+
+
+def block_at(t, start, pat, bs):
+    """t anındaki blok türü ('S' / 'B'); oturum dışı 'B'."""
+    k = int((t - start) // bs)
+    return pat[k] if 0 <= k < len(pat) else "B"
+
+
+def block_runs(start, pat, bs):
+    """Bitişik aynı tür bloklar birleşmiş koşular: [(tür, başlangıç_ts, bitiş_ts)]."""
+    runs = []
+    for k, c in enumerate(pat):
+        a, b = start + k * bs, start + (k + 1) * bs
+        if runs and runs[-1][0] == c:
+            runs[-1] = (c, runs[-1][1], b)
+        else:
+            runs.append((c, a, b))
+    return runs
+
+
+def _attack_summary(attack_class):
+    st_ = ATTACK_STATS
+    print(f"A2_SALDIRI_OZET sinif={attack_class} gonderilen={st_['sent']} yanitlanan={st_['responded']} "
+          f"hata={sum(st_['errors'].values())} hata_turleri={dict(st_['errors'])} "
+          f"yanit_kodlari={dict(st_['codes'])} (yalniz S bloklari)", flush=True)
+
+
+async def a2_single_loop(ctx, start, pat, bs, s_options, attack_class):
+    """Sınıf 2, 3, 4 ve sham: TEK istek döngüsü, oturum başından sona. Her istekte üreteçten
+    aynı sırada aynı sayıda çekim (Observe kararı, hedef boyut, aralık; benign_loop'la aynı
+    sıra) -> çekim sayısı blok türüne bağlı değil (F3). Blok yalnız option'ları seçer:
+    S'de s_options(i, obs), B'de benign içerik (obs). Sınırda başlatma, durdurma, aralık
+    kırpma ya da bekleme YOK. Zaman aşımı iki blokta da REQ_TIMEOUT_S."""
+    last_s_end = max(b for c, _, b in block_runs(start, pat, bs) if c == "S")
+    i, summarized = 0, False
+    while True:
+        obs = maybe_observe()                              # çekim 1 (her istekte)
+        blk = block_at(time.time(), start, pat, bs)
+        if blk == "S":
+            opts = s_options(i, obs)
+            i += 1
+        else:
+            opts = obs
+        try:
+            req = time_request(opts)                       # çekim 2 (hedef boyut)
+            if blk == "S":
+                resp = await tracked_request(ctx, req, timeout=REQ_TIMEOUT_S)
+            else:
+                resp = await asyncio.wait_for(ctx.request(req).response, timeout=REQ_TIMEOUT_S)
+            print(f"[A2 {blk}] GET /time -> {resp.code if resp else 'hata'}", flush=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as e:                             # ağ hatası oturumu düşürmesin
+            print(f"[A2 {blk}] istek hatasi: {type(e).__name__}: {e}", flush=True)
+        if not summarized and time.time() >= last_s_end:
+            _attack_summary(attack_class)
+            summarized = True
+        await asyncio.sleep(RNG.uniform(0.5, 2.0))         # çekim 3 (aralık, kırpılmaz)
+
+
+async def a2_flood_schedule(ctx, start, pat, bs, flood_factory, attack_class):
+    """Sınıf 1: S koşularında bugünkü sel (flood_factory'nin task'ları), B koşularında benign
+    döngü (benign_loop, koşu sonuna kadar). Bitişik S blokları tek koşu."""
+    clock = asyncio.get_running_loop().time
+    for c, a, b in block_runs(start, pat, bs):
+        await asyncio.sleep(max(0.0, a - time.time()))
+        if c == "B":
+            await benign_loop(ctx, until=b, tag="[A2 B] ")
+        else:
+            tasks = flood_factory(ctx, clock)
+            await asyncio.sleep(max(0.0, b - time.time()))   # kesin durak
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+    _attack_summary(attack_class)
+    await benign_loop(ctx, tag="[A2 sonra] ")             # oturum dışı; capture bitirir
+
+
+async def run_a2(attack_class, s_options=None, flood_factory=None):
+    """A2 iskeleti (iter 12, bloklu çizelge). Etiket dosyası oturum başında, S koşusu başına
+    bir kayıtla yazılır (planlanan aralık; pencere etiketi isteğin gönderildiği bloktan,
+    extract_features). attack_class ATTACK ile tutarlı olmalı."""
     assert attack_class == env("ATTACK"), (attack_class, env("ATTACK"))
+    assert (s_options is None) != (flood_factory is None)
 
     ctx = await make_context()
     await asyncio.sleep(2)  # sunucu ayağa kalksın (benign istemciyle aynı)
     await warmup(ctx, "a2")
     sess = await wait_for_session()
-    assert int(sess["attack_start_offset_s"]) == offset, (sess["attack_start_offset_s"], offset)
-    attack_start = sess["start_ts"] + offset
-    attack_end = attack_start + duration
+    pat, bs = block_pattern(sess)
+    start = float(sess["start_ts"])
     mac = my_mac()
-
-    print(f"A2 benign faz: mac={mac}, {offset} sn normal trafik ({attack_class} oturumu)", flush=True)
-    await benign_loop(ctx, until=attack_start, tag="[A2 benign] ")
-    await asyncio.sleep(max(0.0, attack_start - time.time()))
-
-    real_start = time.time()
-    clock = asyncio.get_running_loop().time
-    tasks = attack_factory(ctx, clock)
-    await asyncio.sleep(max(0.0, attack_end - time.time()))   # kesin durak
-    for t in tasks:
-        t.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
-    real_end = time.time()
-    st_ = ATTACK_STATS
-    print(f"A2_SALDIRI_OZET sinif={attack_class} gonderilen={st_['sent']} yanitlanan={st_['responded']} "
-          f"hata={sum(st_['errors'].values())} hata_turleri={dict(st_['errors'])} "
-          f"yanit_kodlari={dict(st_['codes'])} (fark=iptalde ucusta)", flush=True)
 
     rec = [{
         "session_id": env("SESSION_ID"), "mode": env("MODE_TAG"),
         "profile": env("PROFILE"), "repetition": env("REP"),
         "threat_model": "A2", "attacker_mac": mac,
         "attack_class": attack_class, "intensity": {"amplification": "high", "sham": "none"}.get(attack_class, "low"),
-        "session_start_ts": sess["start_ts"],
-        "attack_start_offset_s": offset,
-        "start_ts": round(real_start, 3), "end_ts": round(real_end, 3),
-    }]
+        "session_start_ts": sess["start_ts"], "block_s": bs, "block_pattern": pat,
+        "start_ts": a, "end_ts": b,
+    } for c, a, b in block_runs(start, pat, bs) if c == "S"]
     out = pathlib.Path(env("LABELS_FILE"))
     tmp = out.with_suffix(".tmp")
     tmp.write_text(json.dumps(rec, indent=2))
     tmp.replace(out)
-    print(f"A2 saldiri bitti ({attack_class}), etiket yazildi: {out.name}", flush=True)
+    print(f"A2 bloklu cizelge: mac={mac} desen={pat} ({attack_class}); etiket yazildi: {out.name} "
+          f"({len(rec)} S araligi)", flush=True)
 
-    # Saldırı sonrası: oturum sonuna kadar benign faza dön (aynı benign_loop).
-    # Çıkma: oturumu yakalama konteyneri bitirir (--exit-code-from capture)
-    await benign_loop(ctx, tag="[A2 benign-sonra] ")
+    if flood_factory is not None:
+        await a2_flood_schedule(ctx, start, pat, bs, flood_factory, attack_class)
+    else:
+        await a2_single_loop(ctx, start, pat, bs, s_options, attack_class)

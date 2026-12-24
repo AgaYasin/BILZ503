@@ -1,7 +1,9 @@
 """A2: ele geçirilmiş meşru düğüm (tehdit modeli: contracts/decisions.md).
 
-Benign istemciyle aynı imaj, aynı PSK, aynı kod. İki-faz iskeleti (benign ->
-saldırı) coap_common.run_a2'da; benign faz iki saldırı sınıfında da birebir aynı.
+Benign istemciyle aynı imaj, aynı PSK, aynı kod. Bloklu çizelge (iter 12) coap_common.run_a2'da:
+120 s = 10 s'lik 12 blok; desen session.sh'tan. Sınıf 2, 3, 4 ve sham TEK istek döngüsüdür
+(a2_single_loop): aralık, hedef boyut ve Observe kararı tek akıştan; blok yalnız isteğin
+İÇERİĞİNİ seçer (aşağıdaki *_options). Sınıf 1: S bloklarında sel, B bloklarında benign döngü.
 ATTACK ortam değişkeni saldırı sınıfını seçer:
 
   amplification : HACİMSEL. /large'a sürdürülebilir ~150/sn NON flood. Sinyal
@@ -18,9 +20,8 @@ ATTACK ortam değişkeni saldırı sınıfını seçer:
                   (ETag varyantı iter 9'da çıkarıldı: elective, RFC 7252 §5.4.3'e göre
                   yok sayılmalı; 4.02 kütüphaneye özgüydü.)
   observe       : yetkisiz Observe kaydı (sınıf 4), %100 Observe=0.
-  sham          : SAHTE SALDIRI (negatif kontrol; H3, RQ4). "Saldırı" fazında da
-                  benign_loop koşar; etiketler ve zaman çizelgesi diğer sınıflarla aynı
-                  yolla. Tespit edilebilirlik ~0,5 olmalı; değerlendirmede ayrı satır.
+  sham          : SAHTE SALDIRI (negatif kontrol; H3, RQ4). S bloklarında da benign
+                  içerik; etiketler ve çizelge diğer sınıflarla aynı yolla. Tespit edilebilirlik ~0,5 olmalı; değerlendirmede ayrı satır.
 
 Sınıf 2 ve 3 istekleri de benign gibi %10 olasılıkla Observe=0 taşır (maybe_observe):
 Observe'ün yokluğu yeni bir kestirme olmasın.
@@ -35,7 +36,7 @@ import aiocoap
 from aiocoap import GET, Message
 from aiocoap.numbers.optionnumbers import OptionNumber
 
-from coap_common import RNG, benign_loop, env, maybe_observe, run_a2, seed_rng, time_request, tracked_request, uri
+from coap_common import env, run_a2, seed_rng, tracked_request, uri
 
 ATTACK = env("ATTACK")
 
@@ -106,27 +107,9 @@ def fuzz_options(i):
                 OptionNumber.CONTENT_FORMAT.create_option(value=0)]
 
 
-async def fuzz_loop(ctx, clock):
-    # Benign ile AYNI zamanlama dağılımı (U(0.5,2.0) sn) VE AYNI boyut dağılımı
-    # (time_request telafisi): A-uzayında benign'e denk; ayrım yalnızca option
-    # yapısında (B). CON (varsayılan): parser sonucu gözlemlenir; benign hızında
-    # olduğu için NSTART tıkanıklığı sorun değil.
-    i = 0
-    while True:
-        try:
-            req = time_request(fuzz_options(i) + maybe_observe())
-            await tracked_request(ctx, req, timeout=5)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            pass  # beklenmeyen hata saldırıyı düşürmesin
-        i += 1
-        await asyncio.sleep(RNG.uniform(0.5, 2.0))
-
-
-def fuzzing_factory(ctx, clock):
-    print("A2 ele gecirildi: CoAP option fuzzing (semantik, benign hizinda, flood degil)", flush=True)
-    return [asyncio.create_task(fuzz_loop(ctx, clock))]
+def fuzzing_s(i, obs):
+    """S bloğu içeriği: i. fuzz varyantı + (tek akıştan çekilmiş) meşru Observe kararı."""
+    return fuzz_options(i) + obs
 
 
 # --- Sunucu-reddi (sınıf 3) ----------------------------------------------------
@@ -140,23 +123,9 @@ def reject_options(i):
     return [OptionNumber(REJECT_CRIT_OPT).create_option(value=b"\x01")]
 
 
-async def reject_loop(ctx, clock):
-    i = 0
-    while True:
-        try:
-            req = time_request(reject_options(i) + maybe_observe())
-            await tracked_request(ctx, req, timeout=5)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            pass
-        i += 1
-        await asyncio.sleep(RNG.uniform(0.5, 2.0))
-
-
-def reject_factory(ctx, clock):
-    print("A2 ele gecirildi: sunucu-reddi (9B ETag / bilinmeyen kritik option, benign hizinda)", flush=True)
-    return [asyncio.create_task(reject_loop(ctx, clock))]
+def reject_s(i, obs):
+    """S bloğu içeriği: bilinmeyen kritik option 71 + meşru Observe kararı."""
+    return reject_options(i) + obs
 
 
 # --- Yetkisiz Observe kaydı (dış-katman sinyali) -------------------------------
@@ -165,35 +134,26 @@ def reject_factory(ctx, clock):
 # (Observe option'ın baytları telafi edilir). Tek yapısal fark Observe option'ının
 # VARLIĞI. OSCORE Observe'ü DIŞ katmanda açık bırakır (ve dış kodu FETCH yapar),
 # DTLS hepsini gizler -> sinyal NoSec+OSCORE'da görünür, DTLS'te gizli olmalı.
-async def observe_loop(ctx, clock):
-    while True:
-        try:
-            req = time_request([OptionNumber.OBSERVE.create_option(value=0)])
-            await tracked_request(ctx, req, timeout=5)
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            pass
-        await asyncio.sleep(RNG.uniform(0.5, 2.0))
+def observe_s(i, obs):
+    """S bloğu içeriği: her istekte Observe=0. Observe kararı yine çekilir (çekim sayısı
+    blok türüne bağlı olmasın), S'de kullanılmaz."""
+    return [OptionNumber.OBSERVE.create_option(value=0)]
 
 
-def observe_factory(ctx, clock):
-    print("A2 ele gecirildi: yetkisiz Observe kaydi (/time, Observe=0, benign hizinda)", flush=True)
-    return [asyncio.create_task(observe_loop(ctx, clock))]
+def sham_s(i, obs):
+    """S bloğu içeriği: benign içerik (negatif kontrol)."""
+    return obs
 
 
-def sham_factory(ctx, clock):
-    print("A2 SAHTE saldiri fazi: benign_loop surer (negatif kontrol)", flush=True)
-    return [asyncio.create_task(benign_loop(ctx, tag="[A2 sham] "))]
-
-
-FACTORIES = {"amplification": amplification_factory, "fuzzing": fuzzing_factory,
-             "reject": reject_factory, "observe": observe_factory, "sham": sham_factory}
+S_OPTIONS = {"fuzzing": fuzzing_s, "reject": reject_s, "observe": observe_s, "sham": sham_s}
 
 
 async def main():
     seed_rng("a2")
-    await run_a2(FACTORIES[ATTACK], ATTACK)
+    if ATTACK == "amplification":
+        await run_a2(ATTACK, flood_factory=amplification_factory)
+    else:
+        await run_a2(ATTACK, s_options=S_OPTIONS[ATTACK])
 
 
 if __name__ == "__main__":

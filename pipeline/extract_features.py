@@ -3,9 +3,11 @@
 Oturum metadata'sı session.sh'ın türettiği ortam değişkenlerinden ve yakalama
 konteynerinin yazdığı session_<id>.json'dan gelir; SESSION_ID parçalanmaz.
 
-Etiketleme zaman pencerelidir (contracts/decisions.md, tehdit modeli):
-  pencere "attack"  <=> A2 kaynağının saldırı aralığına düşen trafiğini içerir
-  aksi halde        "benign"  (A2'nin benign fazları dahil)
+Etiketleme (iter 12, bloklu çizelge; contracts/decisions.md):
+  120 s = 10 s'lik 12 blok; S blokları etiket dosyasında aralık listesi (bitişik S'ler tek
+  aralık). A2 isteği gönderildiği bloğun etiketini alır; yanıt kendi isteğinin etiketini
+  (aynı akışta kendinden önceki son A2 isteği). pencere "attack" <=> böyle bir A2 paketi
+  içerir; aksi halde "benign". near_boundary: her etiket sınırının iki yanındaki A2 penceresi.
 MAC yalnızca paketi kaynağa eşlemek için kullanılır; özniteliğe girmez.
 
 Öznitelik grupları (makale Tablo 4; charter "Değerlendirme değişmezleri"):
@@ -20,8 +22,7 @@ MAC yalnızca paketi kaynağa eşlemek için kullanılır; özniteliğe girmez.
        (evaluate.py assert).
 
 Çıktılar:
-  features_<id>[ _w<W>].csv : (akış, pencere) satırları. W = FEATURE_WINDOW_S
-                              (varsayılan oturumun window_s'i = 1; {1,5,10} desteklenir).
+  features_<id>.csv         : (akış, pencere) satırları. Pencere 1 s'ye sabit (iter 12).
   packets_<id>.csv          : paket düzeyi denetim verisi (eşleme denetimi, K-kontrolleri).
 """
 import json
@@ -58,22 +59,36 @@ for r in labels:
     assert r["session_id"] == SESSION_ID, "etiket baska oturuma ait"
     assert r["session_start_ts"] == sess["start_ts"], "etiket bu koşunun zaman çizelgesine ait değil"
     assert r["attack_class"] == sess["attack"], "etiket attack_class'i ATTACK ile tutarsiz"
-    # Saldırı başlangıcı yalnız session.sh'ta türetilir; etiket ve oturum aynı değeri taşımalı
-    assert int(r["attack_start_offset_s"]) == int(sess["attack_start_offset_s"]), "etiket ofseti oturumla tutarsiz"
+    # Blok deseni yalnız session.sh'ta türetilir; etiket ve oturum aynı deseni taşımalı
+    assert r["block_pattern"] == sess["block_pattern"], "etiket blok deseni oturumla tutarsiz"
+    assert int(r["block_s"]) == int(sess["block_s"]), "etiket blok suresi oturumla tutarsiz"
 
 SERVER_PORT = int(sess["server_port"])   # YALNIZCA yön/rol ayrımı; öznitelik değil
-WINDOW = float(os.environ.get("FEATURE_WINDOW_S") or sess["window_s"])
-assert WINDOW in (1.0, 5.0, 10.0), f"FEATURE_WINDOW_S {{1,5,10}} olmali: {WINDOW}"
+WINDOW = float(sess["window_s"])
+assert WINDOW == 1.0 and not os.environ.get("FEATURE_WINDOW_S"), "pencere 1 s'ye sabit (iter 12)"
 T0, T1 = float(sess["start_ts"]), float(sess["end_ts"])
 FEATURES_FILE = env("FEATURES_FILE")
-if WINDOW != float(sess["window_s"]):
-    FEATURES_FILE = FEATURES_FILE.replace(".csv", f"_w{int(WINDOW)}.csv")
 PACKETS_FILE = env("FEATURES_FILE").replace("/features_", "/packets_")
 
-# Kaynak eşleme: MAC -> saldırı aralıkları
-attack_intervals = defaultdict(list)
-for r in labels:
-    attack_intervals[r["attacker_mac"].lower()].append((float(r["start_ts"]), float(r["end_ts"])))
+# Bloklu çizelge: S aralıkları (bitişik S'ler tek aralık) ve etiket sınırları desenden.
+PAT, BS = sess["block_pattern"], float(sess["block_s"])
+assert len(PAT) * BS == T1 - T0, (PAT, BS, T0, T1)
+S_IVS = []
+for k, c in enumerate(PAT):
+    if c == "S":
+        a, b = T0 + k * BS, T0 + (k + 1) * BS
+        if S_IVS and S_IVS[-1][1] == a:
+            S_IVS[-1] = (S_IVS[-1][0], b)
+        else:
+            S_IVS.append((a, b))
+BOUNDARIES = [T0 + k * BS for k in range(1, len(PAT)) if PAT[k] != PAT[k - 1]]
+assert sorted((float(r["start_ts"]), float(r["end_ts"])) for r in labels) == S_IVS, "etiket araliklari desenle tutarsiz"
+A2_MACS = {r["attacker_mac"].lower() for r in labels}
+assert len(A2_MACS) == 1, A2_MACS
+
+
+def in_s(ts):
+    return any(a <= ts < b for a, b in S_IVS)
 
 # --- B: CoAP option yapısı -------------------------------------------------------
 KNOWN_OPTS = {int(n) for n in OptionNumber}
@@ -159,6 +174,7 @@ def is_dtls_handshake(rec):
 # --- pcap -> paketler ------------------------------------------------------------
 pkts = []
 n_out = 0
+last_req_s = {}
 with PcapReader(env("PCAP_FILE")) as reader:
     for pkt in reader:
         if not (pkt.haslayer(Ether) and pkt.haslayer(IP) and pkt.haslayer(UDP)):
@@ -176,8 +192,14 @@ with PcapReader(env("PCAP_FILE")) as reader:
         payload = bytes(udp.payload)
         vis, cnt = parse_coap(payload)
         rec = dtls_record(payload)
-        is_a2 = mac in attack_intervals
-        in_attack = is_a2 and any(s <= ts <= e for s, e in attack_intervals[mac])
+        is_a2 = mac in A2_MACS
+        # İstek: gönderildiği blok. Yanıt: aynı akıştaki son A2 isteğinin etiketi (yoksa kendi bloğu).
+        if is_a2 and fwd:
+            in_attack = last_req_s[client] = in_s(ts)
+        elif is_a2:
+            in_attack = last_req_s.get(client, in_s(ts))
+        else:
+            in_attack = False
         pkts.append({"ts": ts, "client": client, "fwd": fwd, "size": len(pkt),
                      "vis": vis, "cnt": cnt, "rec": rec, "is_a2": is_a2,
                      "in_attack": in_attack, "ipid": int(ip.id), "sport": client[1]})
@@ -185,15 +207,13 @@ with PcapReader(env("PCAP_FILE")) as reader:
 print(f"{SESSION_ID}: {len(pkts)} paket oturum icinde, {n_out} izgara disinda; pencere={WINDOW:g}s")
 
 # --- Paket düzeyi denetim CSV'si (öznitelik DEĞİL) ---------------------------------
-atk_s = min(s for iv in attack_intervals.values() for s, _ in iv)
-atk_e = max(e for iv in attack_intervals.values() for _, e in iv)
 prow = []
 for p in pkts:
     cls = "attack" if p["in_attack"] else ("a2b" if p["is_a2"] else "benign")
     v = p["vis"]
     prow.append({"session_id": SESSION_ID, "attack": sess["attack"], "mode": sess["mode_tag"],
                  "profile": sess["profile"], "repetition": sess["repetition"],
-                 "t_rel": round(p["ts"] - T0, 6), "cls": cls,
+                 "t_rel": round(p["ts"] - T0, 6), "block": int((p["ts"] - T0) // BS), "cls": cls,
                  "dir": "req" if p["fwd"] else "resp", "wire": p["size"],
                  "code": (f"{v['code'] >> 5}.{v['code'] & 31:02d}" if v else ""),
                  "observe": (v["observe"] if v else -1), "oscore": (v["oscore"] if v else -1),
@@ -274,8 +294,8 @@ for (_client, win), ps in sorted(buckets.items(), key=lambda kv: kv[0][1]):
         continue
     is_a2 = any(p["is_a2"] for p in ps)
     ws, we = T0 + win * WINDOW, T0 + (win + 1) * WINDOW
-    # Saldırı sınırına bir pencereden yakın A2 penceresi: etiket belirsiz -> evaluate dışlar
-    near = is_a2 and any(ws < b + WINDOW and we > b - WINDOW for b in (atk_s, atk_e))
+    # Bir etiket sınırının iki yanındaki A2 penceresi: etiket belirsiz -> evaluate dışlar
+    near = is_a2 and any(ws < b + WINDOW and we > b - WINDOW for b in BOUNDARIES)
     r = {"session_id": SESSION_ID, "attack": sess["attack"], "mode": sess["mode_tag"],
          "profile": sess["profile"], "repetition": sess["repetition"],
          "granularity": f"window_{WINDOW:g}s", "window_index": win,
@@ -310,6 +330,7 @@ assert parse_coap(_mk(b"\x01\x02\x03\x04"))[0] == parse_coap(_mk(b""))[0], "toke
 df.to_csv(FEATURES_FILE, index=False)
 print(f"CSV yazildi: {FEATURES_FILE} ({len(df)} satir); paketler: {PACKETS_FILE}")
 print(pd.crosstab(df["source"], df["label"]).to_string())
-print(f"B_parse_ok ort={df['B_parse_ok'].mean():.2f}  near_boundary={int(df['near_boundary'].sum())}")
+print(f"B_parse_ok ort={df['B_parse_ok'].mean():.2f}  near_boundary={int(df['near_boundary'].sum())}"
+      f"  sinir={len(BOUNDARIES)} desen={PAT}")
 print(f"EXTRACT\t{sess['attack']}\t{sess['mode_tag']}\t{sess['profile']}\t{sess['repetition']}"
       f"\tW={WINDOW:g}\trows={len(df)}\ths_excl={hs_excluded['benign']}/{hs_excluded['attack']}", flush=True)
