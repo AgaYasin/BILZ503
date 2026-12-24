@@ -1,0 +1,58 @@
+# libcoap istemci spike'ı (iterasyon 11a). Ana compose'a ve oturum betiklerine dokunmaz.
+# Sunucu: mevcut testbed-coap-server imajı, session.sh'siz doğrudan java ile.
+#   MODE=oscore docker compose -f spike-libcoap/docker-compose.yml up --build \
+#        --abort-on-container-exit --exit-code-from spike-client
+# pcap: testbed/data/spike_libcoap/<MODE>.pcap (repoya girmez)
+services:
+  coap-server:
+    image: testbed-coap-server
+    container_name: spike-coap-server
+    entrypoint: ["java", "-cp", "app.jar:lib/*", "testbed.CoapTestServer"]
+    environment:
+      MODE: ${MODE:-nosec}
+      COOKIE: ${COOKIE:-on}
+      PROFILE: p2
+    secrets: [dtls_psk, oscore_master_secret]
+    networks:
+      spike_net:
+        ipv4_address: 172.31.0.10
+
+  capture:
+    image: testbed-capture
+    container_name: spike-capture
+    depends_on: [coap-server]
+    network_mode: "service:coap-server"
+    cap_add: ["NET_RAW", "NET_ADMIN"]
+    volumes:
+      - ../data/spike_libcoap:/out
+    entrypoint: ["sh", "-c", "tcpdump -i eth0 -U -w /out/${MODE:-nosec}_${DUP_MODE:-optlist}.pcap 'udp portrange 5683-5684'"]
+
+  spike-client:
+    build: .
+    image: testbed-spike-libcoap
+    container_name: spike-client
+    depends_on: [coap-server, capture]
+    entrypoint: ["sh", "-c", "sleep 6 && cat /libcoap.version && /usr/local/bin/spike-client; rc=$$?; sleep 12; exit $$rc"]
+    environment:
+      MODE: ${MODE:-nosec}
+      COAP_SERVER: coap-server
+      PAD: "20"
+      DUP_MODE: ${DUP_MODE:-optlist}
+      LOG_INFO: ${LOG_INFO:-}
+    secrets: [dtls_psk, oscore_master_secret]
+    networks:
+      spike_net:
+        ipv4_address: 172.31.0.20
+
+secrets:
+  dtls_psk:
+    file: ../secrets/dtls_psk
+  oscore_master_secret:
+    file: ../secrets/oscore_master_secret
+
+networks:
+  spike_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
