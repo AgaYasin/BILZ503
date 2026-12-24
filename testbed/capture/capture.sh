@@ -5,6 +5,10 @@
 set -eu
 
 rm -f "$SESSION_FILE"   # önceki koşudan kalan zaman çizelgesi kullanılmasın
+# Isınma işaretleri (iter 11.2): iki düğüm de 2000 isteklik ısınmayı bitirince yazar.
+WARM_DIR=$(dirname "$SESSION_FILE")
+rm -f "$WARM_DIR/warm_${SESSION_ID}_benign.ok" "$WARM_DIR/warm_${SESSION_ID}_a2.ok"
+CAP_T0=$(date +%s)
 
 # -B 65536: 64 MiB çekirdek tamponu. -U yok: Windows/macOS bind mount'unda paket
 # başına yazma ~%20 paket düşürüyordu.
@@ -20,6 +24,21 @@ trap 'stop_capture; exit 143' TERM INT
 
 sleep 2
 kill -0 "$TCPDUMP" 2>/dev/null || { echo "tcpdump baslamadi" >&2; exit 1; }
+
+# Oturum saati iki düğüm de ısınmayı bitirince başlar (en çok WARMUP_TIMEOUT_S bekler).
+WARMUP_TIMEOUT_S=${WARMUP_TIMEOUT_S:-300}
+w=0
+for role in benign a2; do
+    f="$WARM_DIR/warm_${SESSION_ID}_$role.ok"
+    while ! { [ -f "$f" ] && [ "$(stat -c %Y "$f")" -ge "$CAP_T0" ]; }; do
+        [ "$w" -lt "$WARMUP_TIMEOUT_S" ] || { echo "HATA: isinma isareti gelmedi: $f" >&2; stop_capture; exit 1; }
+        sleep 1; w=$((w + 1))
+    done
+done
+echo "Isinma bitti (iki dugum), bekleme ~${w} sn"
+# start_ts tam saniyeye aşağı yuvarlanır (date +%s). 1 sn beklenmezse ısınmanın son
+# istekleri t>=0'a düşüyordu (iter 11.2 küçük deneme). 1 sn sonra floor(now) >= işaret anı.
+sleep 1
 
 START=$(date +%s)
 END=$((START + SESSION_DURATION_S))

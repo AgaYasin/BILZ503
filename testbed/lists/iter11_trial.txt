@@ -1,0 +1,4 @@
+# iter 11.2 kucuk deneme: her kipte 1 sham (isinmali)
+sham nosec - p2 r1
+sham oscore - p2 r1
+sham dtls on p2 r1

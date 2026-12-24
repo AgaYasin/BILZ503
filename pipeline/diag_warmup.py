@@ -29,6 +29,7 @@ ap.add_argument("--out", default="/data/results/i11_diag")
 ap.add_argument("--profile", default="p2")
 ap.add_argument("--attacks", default="sham,fuzzing")
 ap.add_argument("--seed", type=int, default=20261223)
+ap.add_argument("--reps", default="", help="ör. r1,r2 (boş = hepsi)")
 args = ap.parse_args()
 os.makedirs(args.out, exist_ok=True)
 ATTACKS = args.attacks.split(",")
@@ -42,6 +43,9 @@ pd.set_option("display.max_rows", 400)
 def load(kind):
     rx = re.compile(rf"^{kind}_({'|'.join(ATTACKS)})_.+_{args.profile}_r\d+\.csv$")
     files = sorted(f for f in glob.glob(os.path.join(args.data, f"{kind}_*.csv")) if rx.match(os.path.basename(f)))
+    if args.reps:
+        keep = set(args.reps.split(","))
+        files = [f for f in files if re.search(r"_(r\d+)\.csv$", f).group(1) in keep]
     return pd.concat([pd.read_csv(f, dtype={"code": str}) for f in files], ignore_index=True)
 
 

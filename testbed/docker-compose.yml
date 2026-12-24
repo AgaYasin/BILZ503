@@ -63,6 +63,7 @@ services:
       OSCORE_SENDER_ID: "01"
     volumes:
       - ./common:/session:ro
+      - ./data:/data   # iter 11.2: oturum dosyası + ısınma işareti
     secrets: [dtls_psk, oscore_master_secret]
     networks:
       iot_net:

@@ -207,3 +207,23 @@ Araç: pipeline/diag_warmup.py (ayrı betik; aynı düğüm, near_boundary dış
  c) Sham A grubu RF (olduğu gibi / gecikme öznitelikleri çıkarılmış / ilk 30 s çıkarılmış): NoSec 0,56/0,52/0,50; OSCORE 0,72/0,49/0,55; DTLS 0,63/0,52/0,45. Fuzzing OSCORE 0,68/0,63/0,51.
  d) Hedef "pencere ilk yarıda mı" (t<60 s), aynı RF: sham A 0,75 / 0,80 / 0,64 (NoSec/OSCORE/DTLS). Zaman, A grubundan tahmin edilebiliyor.
 Sonuç: Teşhis ısınma/zaman kayması adayını DESTEKLİYOR: sham'deki ayrım gecikme özniteliklerinden geliyor, gecikme oturum içi zamanla düşüyor, saldırı fazı zamanla ilişkili. Ek gözlem: kayma ilk 30 s ile sınırlı değil, 120 s boyunca sürüyor; ısınmanın bunu ne kadar gidereceği 11.2'nin kapısında görülecek. Kalıcı bir öznitelik değişikliği yapılmadı.
+
+Karar 11.2a: Oturum öncesi ısınma (feat/warmup-gate). Charter "Isınma [D]"; kural 6 ve 8; H3, H1a, H1b'nin şifreli hücreleri, RQ1. Pilot, bulgu değil.
+(1) Gerekçe teşhisten bağımsız: sahadaki sunucu oturumdan saniyeler önce açılmış olmaz. Uygulama: coap_common.warmup.
+ - Benign ve A2, kendi bağlamıyla (make_context) art arda 2000 sabit GET /time gönderiyor: beklemesiz, Observe'süz, Uri-Query'siz. Kipe ve ATTACK'a bakmıyor; bütün sınıf, kip ve profillerde aynı.
+ - Uygulama RNG'sinden hiç çekmiyor; tohumlu istek dizisi kaymıyor.
+ - Aynı bağlam oturumda sürüyor: tek DTLS oturumu, OSCORE sayacı kaldığı yerden.
+ - Her düğüm bitince /data/warm_<id>_<rol>.ok yazıyor. capture iki işareti görünce 1 s bekleyip start_ts'i yazıyor; iki düğüm de oturum dosyasını görünce oturum döngüsüne giriyor.
+ - A2 bağlamını artık oturumdan önce kuruyor; DTLS el sıkışması oturum dışına çıktı. Benign istemci artık oturum saatini bekliyor; eskiden saatten önce başlıyordu. benign-client'a ./data bağlandı.
+ - Isınma paketleri pcap'te t<0'da kalıyor; extract_features T0 <= ts < T1 dışını zaten almıyor.
+(2) Küçük deneme, her kipte 1 sham (p2 r1):
+ - İlk koşuda hata bulundu: start_ts tam saniyeye aşağı yuvarlandığı için OSCORE ve DTLS'te ısınmanın son ~250 isteği t>=0'a düşüyordu (OSCORE oturumunda düğüm başına 98 yerine ~355 istek). Düzeltme: işaretlerden sonra 1 s bekleme (capture.sh). Deneme yeniden koşuldu; ilk koşunun logları matrix_logs/trial1'de.
+ - Düzeltilmiş koşu: 3/3 oturum ilk denemede bitti, düşen paket 0. Isınma düğüm başına 2000 istek, 1,0–2,2 s, hata 0; hepsi t<0'da (DTLS'te 2000 + 5 el sıkışma datagramı).
+ - Oturum içinde düğüm başına 98 istek; iter 10'la aynı.
+ - DTLS: düğüm başına 1 el sıkışma (2 ClientHello, cookie), ısınma sırasında; oturum içinde el sıkışma yok.
+ - OSCORE düz metin 0 (4196 istek korumalı).
+ - Gecikme seyri (medyan ms, 0-20 ... 100-120 s, A2): NoSec 0,34 / 0,35 / 0,35 / 0,33 / 0,33 / 0,32; OSCORE 0,61 / 0,50 / 0,51 / 0,47 / 0,46 / 0,47; DTLS 0,60 / 0,50 / 0,46 / 0,49 / 0,54 / 0,45. Iter 10'da NoSec 0,81 -> 0,61, OSCORE 1,24 -> 0,84 idi.
+ - F3: DTLS - NoSec 29 B sabit; OSCORE - NoSec 15 B, Observe isteğinde 16 B. Iter 10'da 14/15 idi: ısınmadan sonra Partial IV 255'i geçip 2 bayt oldu; iki düğümde de sabit.
+ - Benign ve A2 tam istek dizisi iter 10'daki aynı REP ile bayt bayt aynı; RNG kaymadı.
+ - Yanıt boyutu p2 dağılımında (sunucu değişmedi).
+(3) Kapı öncesi iter 10'un sham dosyaları data/archive_i10'a kopyalandı; done işaretleri ve logları taşındı.

@@ -234,6 +234,31 @@ async def benign_loop(ctx, until=None, tag=""):
         await asyncio.sleep(delay)
 
 
+# Isınma (iter 11.2, charter [D]): oturum saati başlamadan her düğüm KENDİ bağlamıyla
+# art arda WARMUP_N GET /time gönderir (beklemesiz, Observe'süz, Uri-Query'siz). Sabit
+# istektir: uygulama RNG'sinden HİÇ çekmez, istek dizisi (F3) kaymaz. Aynı bağlam oturumda
+# sürer (tek DTLS oturumu, OSCORE sayacı kaldığı yerden). Bitince /data'ya hazır işareti
+# yazılır; capture iki işareti görünce start_ts'i yazar. Isınma paketleri pcap'te t<0'da
+# kalır, extract_features T0 <= ts < T1 dışını zaten almaz. Kipe ve ATTACK'a bakmaz.
+WARMUP_N = 2000
+
+
+async def warmup(ctx, role):
+    t0 = time.time()
+    errors = collections.Counter()
+    for _ in range(WARMUP_N):
+        try:
+            await asyncio.wait_for(ctx.request(Message(code=GET, uri=uri("/time"))).response, timeout=10)
+        except Exception as e:  # sayılır, ısınma sürer
+            errors[type(e).__name__] += 1
+    print(f"ISINMA rol={role} n={WARMUP_N} sure={time.time() - t0:.1f}s hata={sum(errors.values())} "
+          f"hata_turleri={dict(errors)}", flush=True)
+    marker = pathlib.Path(os.path.dirname(env("SESSION_FILE"))) / f"warm_{env('SESSION_ID')}_{role}.ok"
+    tmp = marker.with_suffix(".tmp")
+    tmp.write_text(f"{time.time():.3f}\n")
+    tmp.replace(marker)
+
+
 async def wait_for_session(timeout=60):
     """Yakalama konteynerinin yazdığı zaman çizelgesini bekle.
     Önceki koşudan kalmış eski bir dosyayı kabul etme."""
@@ -259,11 +284,13 @@ async def run_a2(attack_factory, attack_class):
     duration = int(env("ATTACK_DURATION_S"))
     assert attack_class == env("ATTACK"), (attack_class, env("ATTACK"))
 
+    ctx = await make_context()
+    await asyncio.sleep(2)  # sunucu ayağa kalksın (benign istemciyle aynı)
+    await warmup(ctx, "a2")
     sess = await wait_for_session()
     assert int(sess["attack_start_offset_s"]) == offset, (sess["attack_start_offset_s"], offset)
     attack_start = sess["start_ts"] + offset
     attack_end = attack_start + duration
-    ctx = await make_context()
     mac = my_mac()
 
     print(f"A2 benign faz: mac={mac}, {offset} sn normal trafik ({attack_class} oturumu)", flush=True)
