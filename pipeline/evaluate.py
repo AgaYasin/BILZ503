@@ -26,10 +26,14 @@ Rastgelelik tek yerden: --seed. Çıktıda yazılır. PİLOT: bulgu değil.
 """
 import argparse
 import glob
+import multiprocessing as mp
 import os
 import re
 import sys
 import warnings
+
+for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):   # paralellik süreç düzeyinde (pmap)
+    os.environ.setdefault(_v, "1")
 
 import numpy as np
 import pandas as pd
@@ -59,12 +63,34 @@ def _count_warning(message, category, *a, **k):
 warnings.showwarning = _count_warning
 warnings.simplefilter("always", ConvergenceWarning)
 
+
+def _pcall(i):
+    n0 = N_CONV_WARN
+    return _PFN(_PITEMS[i]), N_CONV_WARN - n0
+
+
+def pmap(fn, items):
+    """Bağımsız işleri süreçlere böler (fork: veri kopyalanmaz), sırayı korur. Her iş kendi tohumunu
+    taşıdığından sonuç sıralı koşuyla aynı; yakınsama uyarıları toplanır."""
+    global _PFN, _PITEMS, N_CONV_WARN
+    _PFN, _PITEMS = fn, list(items)
+    if not _PITEMS:
+        return []
+    with mp.get_context("fork").Pool(min(os.cpu_count() or 1, 14)) as pool:
+        res = pool.map(_pcall, range(len(_PITEMS)), chunksize=1)
+    N_CONV_WARN += sum(n for _, n in res)
+    return [r for r, _ in res]
+
+
 SEED = 20261223
 MODES = ["nosec", "oscore", "dtls-cookie-on"]
 ATTACK_ORDER = ["amplification", "fuzzing", "reject", "observe", "sham"]
 NOT_IN_LOAO = {"sham"}
 GROUP_PREFIX = {"A": "A_", "M": "M_", "B": "B_", "S": "S_"}
-ABLATION = ["A", "M", "B", "A+M", "A+B", "M+B", "A+M+B"]
+# A'nın alt grupları (iter 13.1; H3, H1a, RQ3): A_zaman = süre öznitelikleri, A_boyut = kalan A
+# (sayı, boyut, yön). Yalnız ablasyon satırı; A'nın kendisi değişmez.
+A_ZAMAN = ["A_duration", "A_iat_mean", "A_iat_std"]
+ABLATION = ["A", "A_boyut", "A_zaman", "M", "B", "A+M", "A+B", "M+B", "A_boyut+M+B", "A+M+B"]
 NEGATIVES = ["ayni_dugum", "tum_benign"]
 H3_UPPER = 0.55
 N_PERM = 200
@@ -107,6 +133,9 @@ df = DF_ALL[DF_ALL["stack"] == args.stack].copy()
 print(f"yigin={args.stack}; dosyalardaki yiginlar: {DF_ALL.groupby('stack')['session_id'].nunique().to_dict()}")
 df["y"] = (df["label"] == "attack").astype(int)
 FEATS = {g: [c for c in df.columns if c.startswith(p)] for g, p in GROUP_PREFIX.items()}
+FEATS["A_zaman"] = [c for c in FEATS["A"] if c in A_ZAMAN]
+FEATS["A_boyut"] = [c for c in FEATS["A"] if c not in A_ZAMAN]
+assert len(FEATS["A_zaman"]) == len(A_ZAMAN) and len(FEATS["A_boyut"]) + len(A_ZAMAN) == len(FEATS["A"])
 REPS = sorted(df["repetition"].unique(), key=lambda r: int(r[1:]))
 ATTACKS = [a for a in ATTACK_ORDER if a in set(df["attack"])]
 print(f"{df['session_id'].nunique()} oturum, {len(df)} pencere, REP={REPS}, siniflar={ATTACKS}")
@@ -132,7 +161,7 @@ def cell(a, m, neg="ayni_dugum"):
 # --- Modeller ve metrikler ----------------------------------------------------------
 def model(name, seed):
     if name == "rf":
-        return RandomForestClassifier(n_estimators=200, random_state=seed, n_jobs=-1)
+        return RandomForestClassifier(n_estimators=200, random_state=seed, n_jobs=1)
     if name == "lr":
         return make_pipeline(StandardScaler(), LogisticRegression(max_iter=5000, random_state=seed))
     if name == "mlp":
@@ -234,16 +263,15 @@ def save(t, name, title, show=None):
 CELLS = [(a, m) for a in ATTACKS for m in MODES if not cell(a, m, "tum_benign").empty]
 
 # --- 1. Denetimli ablasyon: aynı düğüm (ANA) ve tum_benign (İKİNCİL) -----------------
-rows = []
-for a, mo in CELLS:
-    for neg in NEGATIVES:
-        d = cell(a, mo, neg)
-        for g in ABLATION:
-            cols = feats_of(g)
-            assert_supervised(cols)
-            for mn in MODELS:
-                r = metrics(cv_predict(d, cols, mn, "rep", args.seed), args.seed)
-                rows.append(dict(attack=a, mode=mo, negative=neg, group=g, model=mn, **r))
+def abl_job(j):
+    a, mo, neg, g, mn = j
+    cols = feats_of(g)
+    assert_supervised(cols)
+    return dict(attack=a, mode=mo, negative=neg, group=g, model=mn,
+                **metrics(cv_predict(cell(a, mo, neg), cols, mn, "rep", args.seed), args.seed))
+
+
+rows = pmap(abl_job, [(a, mo, neg, g, mn) for a, mo in CELLS for neg in NEGATIVES for g in ABLATION for mn in MODELS])
 abl = pd.DataFrame(rows)
 abl["cell"] = abl.apply(fmt, axis=1)
 abl["h3_ust_sinir_le_055"] = abl["hi"] <= H3_UPPER   # yalnız bilgi; 3 oturumda hüküm yok
@@ -260,6 +288,10 @@ save(abl, "ablation", "Ikincil (yalniz rapor): blok duzeyi AUROC (10 s blok orta
 save(abl, "ablation", "Ayni dugum, ablasyon (RF, oturum-basi ortalama)",
      abl[(abl["model"] == "rf") & (abl["negative"] == "ayni_dugum")]
      .pivot_table(index=["attack", "mode"], columns="group", values="auroc")[ABLATION].round(2))
+sub = abl[(abl["model"] == "rf") & (abl["negative"] == "ayni_dugum")]
+save(abl, "ablation", "A alt gruplari (iter 13.1), ayni dugum, RF: oturum-basi ortalama [%95 GA]",
+     sub.pivot_table(index=["attack", "mode"], columns="group", values="cell", aggfunc="first")
+     [["A_boyut", "A_zaman", "A", "M+B", "A_boyut+M+B", "A+M+B"]])
 save(abl, "ablation", "Ayni dugum, A+M+B, model karsilastirmasi",
      abl[(abl["group"] == "A+M+B") & (abl["negative"] == "ayni_dugum")]
      .pivot_table(index=["attack", "mode"], columns="model", values="auroc")[MODELS].round(2))
@@ -325,16 +357,16 @@ else:
 # --- 2. Saf vs denetimli (RQ4, H4), aynı düğüm ------------------------------------------
 COND = [("denetimli", "rep", "A+M+B"), ("yalniz_bolme", "random", "A+M+B"),
         ("yalniz_S", "rep", "A+M+B+S"), ("saf", "random", "A+M+B+S")]
-rows = []
-for a, mo in CELLS:
-    d = cell(a, mo)
-    for cname, split, g in COND:
-        cols = feats_of(g)
-        if cname == "denetimli":
-            assert_supervised(cols)
-        for mn in MODELS:
-            r = metrics(cv_predict(d, cols, mn, split, args.seed), args.seed)
-            rows.append(dict(attack=a, mode=mo, condition=cname, model=mn, **r))
+def pure_job(j):
+    a, mo, (cname, split, g), mn = j
+    cols = feats_of(g)
+    if cname == "denetimli":
+        assert_supervised(cols)
+    return dict(attack=a, mode=mo, condition=cname, model=mn,
+                **metrics(cv_predict(cell(a, mo), cols, mn, split, args.seed), args.seed))
+
+
+rows = pmap(pure_job, [(a, mo, c, mn) for a, mo in CELLS for c in COND for mn in MODELS])
 pure = pd.DataFrame(rows)
 save(pure, "pure_vs_supervised", "Saf vs denetimli AUROC (ayni dugum, RF, oturum-basi ortalama)",
      pure[pure["model"] == "rf"].pivot_table(index=["attack", "mode"], columns="condition", values="auroc")
@@ -371,17 +403,25 @@ save(loao, "loao", "Leave-one-attack-out AUROC, ayni dugum, A+M+B (RF)",
 
 # --- 4. Kontroller ----------------------------------------------------------------------
 # 4a. Oturum içi etiket permütasyonu: hücre başına N_PERM yineleme, LR, aynı düğüm, A+M+B.
+PERM_JOBS = []     # permütasyonlar sırayla çekilir (tohum aynı), sınama paralel
+for a, mo in CELLS:
+    d = cell(a, mo)
+    rng = np.random.default_rng([args.seed, ATTACKS.index(a), MODES.index(mo)])
+    for _ in range(args.perm):
+        PERM_JOBS.append((a, mo, d.groupby("session_id")["y"].transform(
+            lambda s: rng.permutation(s.to_numpy())).to_numpy()))
+
+
+def perm_job(j):
+    a, mo, yp = j
+    ps = per_session(cv_predict(cell(a, mo).assign(y_perm=yp), cols, "lr", "rep", args.seed, ycol="y_perm"))
+    return (a, mo, ps[:, 0].mean() if len(ps) else np.nan)
+
+
+pres = pd.DataFrame(pmap(perm_job, PERM_JOBS), columns=["a", "mo", "v"])
 rows = []
 for a, mo in CELLS:
-    d = cell(a, mo).copy()
-    rng = np.random.default_rng([args.seed, ATTACKS.index(a), MODES.index(mo)])
-    vals = []
-    for _ in range(args.perm):
-        d["y_perm"] = d.groupby("session_id")["y"].transform(lambda s: rng.permutation(s.to_numpy()))
-        ps = per_session(cv_predict(d, cols, "lr", "rep", args.seed, ycol="y_perm"))
-        if len(ps):
-            vals.append(ps[:, 0].mean())
-    vals = np.array(vals)
+    vals = pres[(pres["a"] == a) & (pres["mo"] == mo)]["v"].dropna().to_numpy()
     rows.append(dict(attack=a, mode=mo, n=len(vals), mean=vals.mean(), sd=vals.std(ddof=1),
                      p2_5=np.percentile(vals, 2.5), p97_5=np.percentile(vals, 97.5),
                      in_047_053=bool(0.47 <= vals.mean() <= 0.53)))

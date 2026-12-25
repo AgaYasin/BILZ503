@@ -392,3 +392,28 @@ F2 (istek-yanıt eşlemeli): eşleşmeyen yanıt 0 (9 hücre). p2'de Observe'sü
 SAPMA:
  - evaluate.py'nin blok ölçümü tum_benign negatifinde aynı 10 s'deki benign istemci ve A2 pencerelerini tek bloğa topluyordu ("blok içinde karışık etiket" ile durdu). Blok artık (oturum, kaynak, 10 s); kapı betiği yalnız A2 kullandığından etkilenmedi.
  - MLP yakınsama uyarısı 116.
+
+Karar 13.1: Yanıt süresi teşhisi, iter 12 verisiyle, yeni oturum yok (feat/response-time). H3, H1a, RQ3; kural 6. Pilot, bulgu değil (fuzzing, reject; aiocoap, p2, r1–r2). Charter v0.12 açık görev 1.
+Araç:
+ - evaluate.py'de kalıcı ablasyon satırları: A_zaman = A_duration, A_iat_mean, A_iat_std; A_boyut = kalan 10 A özniteliği (sayı, boyut, yön); ayrıca A_boyut+M+B. Öznitelik eklenmedi, çıkarılmadı.
+ - pipeline/diag_latency.py (kalıcı): (a) alt gruplar, (b) S - B gecikme farkı, (c) gözlemci uzaklığı (--jitter-sd, --jitter-mode).
+a) RF, aynı düğüm, oturum ortalaması AUROC (A_boyut / A_zaman / A / M+B / A_boyut+M+B / A+M+B):
+  fuzzing nosec  0,51 / 0,87 / 0,81 / 1,00 / 1,00 / 1,00
+  fuzzing oscore 0,43 / 0,69 / 0,70 / 0,52 / 0,42 / 0,71
+  fuzzing dtls   0,58 / 0,72 / 0,73 / 0,50 / 0,59 / 0,74
+  reject  nosec  0,96 / 0,79 / 0,98 / 1,00 / 1,00 / 1,00
+  reject  oscore 0,94 / 0,64 / 0,96 / 0,55 / 0,94 / 0,96
+  reject  dtls   0,97 / 0,69 / 0,96 / 0,50 / 0,96 / 0,97
+b) S - B gecikme farkı (ms; oturum medyanı, 2 oturum): bütün oturum | 1., 2., 3. üçte bir:
+  fuzzing nosec 0,121 | 0,155 0,119 0,083   oscore 0,128 | 0,132 0,099 0,106   dtls 0,138 | 0,175 0,111 0,158
+  reject  nosec 0,107 | 0,197 0,120 0,066   oscore 0,117 | 0,168 0,105 0,087   dtls 0,131 | 0,198 0,136 0,097
+  S'nin üçte biri aynı dönemin B üçte biriyle karşılaştırıldı (gecikme oturum boyunca kayıyor). Son üçte bir 6/6 hücrede ilkinden küçük; tek yönlü düşüş 4/6 hücrede. Soğuk yol adayını destekler, kanıtlamaz; fark oturum sonunda sıfırlanmıyor.
+c) Gözlemci uzaklığı, A, 10 yineleme (sd 0 / 0,1 / 0,5 / 1 / 5 ms):
+  kirp (spec: eklenen gecikme = max(0, N(0,sd)); yanıtların yarısı hiç gecikmez):
+   fuzzing nosec 0,81 0,72 0,66 0,66 0,64   oscore 0,71 0,67 0,58 0,56 0,59   dtls 0,73 0,71 0,64 0,65 0,61
+   reject  0,98–0,97 (nosec), 0,95–0,94 (oscore), 0,96–0,97 (dtls): değişmiyor
+  net (ek: gecikme + N(0,sd), sonuç >= 0; bütün yanıtlar etkilenir):
+   fuzzing nosec 0,81 0,62 0,52 0,52 0,49   oscore 0,71 0,59 0,45 0,44 0,45   dtls 0,73 0,69 0,59 0,60 0,57
+  sd=0 bütün oturumlarda öznitelik CSV'sini yeniden üretiyor (betikte assert).
+Okuma (teşhis): fuzzing'in şifreli kiplerdeki A değeri süre özniteliklerinden geliyor. Reject'in A değeri boyuttan geliyor ve gözlemci gürültüsünden etkilenmiyor.
+SAPMA: (i) "kirp" yorumunda yanıtların yarısı gürültü almadığı için sinyalin sönüşü olduğundan az görünür; "net" bu yüzden eklendi. (ii) evaluate.py süreç düzeyinde paralelleştirildi (>10 dk -> 2,6 dk); iter 12 verisinde 12 tablonun 12'si eski çıktıyla bayt bayt aynı.
