@@ -331,3 +331,37 @@ SAPMA: Blok düzeyi ölçümünde bir hata kapı sonucu görüldükten sonra dü
  - Eşit skorların (ör. DTLS M+B, sabit öznitelik) blok ortalaması, ortalamaya giren pencere sayısına göre son bitte farklılaşıyordu. Bu sahte sıralama üretiyordu: DTLS M+B pencere 0,500, blok 0,25–0,75.
  - Blok ortalaması 9 haneye yuvarlandı (evaluate.py, gate_sham.py) ve kapı yeniden hesaplandı. Pencere düzeyi değerler ve kapı kararı değişmedi; blok değerleri en çok 0,012 kaydı.
  - Blok ölçümü yalnız rapor, kapıya girmez.
+
+Karar 12.3a: Sınıf 2 daraltma ve libcoap istemcisi (feat/block-schedule). N1, H1a, H3, kural 7 (iki yığında aynı saldırı). Pilot, bulgu değil.
+(1) Sınıf 2'nin tekrar içeren varyantları 1 ve 4 çıkarıldı; 0, 2, 3 kaldı (FUZZ_KINDS, i. S isteği -> [0,2,3][i%3]).
+ - Gerekçe skor değil, libcoap kısıtı: OSCORE'da tekrarlanan Content-Format gönderilemiyor (spike 11a).
+(2) libcoap 4.3.5b istemcisi (client/libcoap_client.c), düğüm imajının içinde. STACK=aiocoap|libcoap; benign ve A2 aynı yığını, aynı sunucuyu kullanır.
+ - SESSION_ID'ye yığın yalnız libcoap'ta eklenir (<sınıf>_<kip>_libcoap_<profil>_<rep>). libcoap yalnız fuzzing ve reject için; başkası verilirse session.sh durur.
+ - Tohum ve blok deseni yığından bağımsız: aynı REP iki yığında aynı istek dizisi ve aynı çizelge.
+ - Rastgelelik C'de yok. libcoap_node.py coap_common'un üretecini aynı tohumla kurar ve aiocoap döngüsünün çekimlerini aynı sırayla yapar (Observe kararı, hedef boyut, aralık). Satırları çizelge dosyasına yazar; C istemcisi oynatır.
+ - Blok, gönderim anında ortamdan (BLOCK_PATTERN, BLOCK_S) bakılır ve yalnız içeriği seçer; aiocoap'la aynı tek akış.
+ - Dolgu: hedef CoAP mesaj uzunluğu = 4 + 2 (aiocoap token) + aiocoap hedef option uzunluğu. C istemcisi tek Uri-Query dolgusunu kendi token uzunluğuna göre hesaplar. Uri-Host eklenmedi, token uzunluğu değiştirilmedi.
+ - Isınma aynı: 2000 GET /time, beklemesiz. Isınmada hata olursa istemci durur (oturum yeniden denenir).
+ - Oturum bitince (t >= 121 s) libcoap oturumu kapatılır; DTLS close_notify oturum penceresi dışında. extract_features DTLS alert kayıtlarını (içerik tipi 21) özniteliğe almaz.
+ - Anahtarlar /run/secrets'tan.
+ - Etiket dosyasını libcoap A2'sinde libcoap_node.py yazar (coap_common.write_labels, aiocoap'la ortak).
+(3) evaluate.py:
+ - --stack: ana tablolar tek yığın (varsayılan aiocoap).
+ - capraz_yigin tablosu: aiocoap ile eğit, libcoap'ta sına ve tersi; aynı düğüm, RF, REP'ler ayrık, sınanan yığının kendi içindeki değeri yanında.
+ - F2 kontrolü istek-yanıt eşleşmeli (iter 10 sapma ii): yanıt, aynı kaynaktan kendinden önceki son isteğe eşlenir ve isteğin Observe bayrağına göre süzülür. DTLS'te bayrak aynı (sınıf, REP, yığın, kaynak) NoSec oturumunun aynı sıradaki isteğinden alınır.
+(4) Küçük deneme: {fuzzing, reject} × 3 kip × {libcoap, aiocoap}, p2 r1, 12 oturum, commit 82f3e51.
+ - Spec 5'er istek diyordu. Tam oturum koşuldu, karşılaştırma için aynı REP'in aiocoap oturumları dahil. Bu 12 oturum pilotun r1 yarısı.
+ Sonuçlar:
+ - Koşu: 12/12 ilk denemede bitti, düşen paket 0, satır 170–179, oturum başına 136–143 s.
+ - Yanıt kodları: libcoap A2'nin S istekleri fuzzing'de 2.05 (51/51, 51/51, 48/48), reject'te 4.02 (42/42 üç kipte). NoSec telde aynı: libcoap 2.05:51 ve 4.02:42; aiocoap 2.05:47 ve 4.02:42.
+ - OSCORE düz metin 0 (iki yığın).
+ - DTLS: sunucu iki yığında 0xC0A8 (TLS_PSK_WITH_AES_128_CCM_8) seçti. libcoap düğüm başına 3–4 ClientHello (aiocoap 2); el sıkışma ısınmada, oturumda yok. libcoap close_notify 4 kayıt, hepsi oturum dışında.
+ - libcoap token uzunluğu oturumda hep 2 B (2000 ısınma isteğinden sonra; spike'ta 20 istekte 1 B idi). Dolgu bunu karşılıyor.
+ - İstek boyutu dizisi (oturum içi, libcoap vs aiocoap, aynı REP): 6 hücrenin 5'inde benign ve A2 bayt bayt aynı. Örnekler: fuzzing NoSec 100/100 ve 94/94; reject DTLS 96/96 ve 90/90.
+ - İstisna fuzzing OSCORE A2: 23/94. Sebep aiocoap'ta. aiocoap'ın token sayacı rastgele 2 baytlık bir değerden başlıyor (genel random, bizim üretecimiz değil) ve 0xFFFF'i geçince 3 bayta çıkıyor. Bu oturumda A2'nin 24. isteğinde (t=30,9 s, token ffff -> 010000) çıktı; aiocoap isteği oturumun geri kalanında 1 B büyük. libcoap hedefi 2 B aiocoap token'ına göre tutturuyor (ilk 23 istek aynı).
+ - Aynı olgu kapı 2'nin aiocoap verisinde 120 düğüm-oturumunun 2'sinde var (sham OSCORE r4 ve r7, benign düğüm; DTLS'te görünmez).
+ Değerlendirme: libcoap istemcisi hedef boyutu tutturuyor; tek fark aiocoap'ın kendi token sıçraması, libcoap'ın değil. Küçük deneme TUTTU sayıldı ve pilota geçildi.
+SAPMALAR:
+ - (i) OpenSSL: düğüm tabanı (python:3.12-slim, trixie) OpenSSL 3.5 ile libcoap DTLS el sıkışması kurulamadı (SSL_connect hatası; duman testi, veri kümesine girmedi). libcoap spike'taki gibi bookworm'da derlendi; OpenSSL 3.0.22 statik bağlandı (ldd'de libssl yok; /app/libcoap.version).
+ - (ii) Küçük deneme 5 istek yerine tam oturum.
+ - (iii) aiocoap token sıçraması (yukarıda) önceden de vardı. Boyuta 1 B olarak giriyor, token uzunluğu öznitelik değil; bloklu çizelgede etiketle ilişkisi yok. Düzeltilmedi, raporlanıyor.
