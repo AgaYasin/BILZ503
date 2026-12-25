@@ -257,3 +257,47 @@ Okuma (teşhis, bulgu değil):
  - Isınma kaymayı küçülttü ama OSCORE'da bitirmedi. OSCORE'da gecikme 120 s boyunca yaklaşık 0,63'ten 0,46 ms'ye iniyor; ayrım gecikme öznitelikleri çıkarılınca (0,50) ve ilk 30 s çıkarılınca (0,49) kayboluyor.
  - OSCORE A+M+B'nin A'dan yüksek olması (0,618 > 0,584, M+B tek başına 0,504) ve "ilk yarı" tahmininin A+M+B ile artması (0,66 -> 0,70) açıklanmadı.
 Değişiklik: pipeline/gate_sham.py eklendi ve Dockerfile'a girdi. Ana hatta kod veya öznitelik değişikliği yok. Sonuçlar data/results/i11_gate ve i11_diag_post'ta (commit edilmez).
+
+Karar 12.1: Bloklu çizelge (feat/block-schedule). Kural 6 (kestirme testi: oturum içi zaman); H1a, H1b, H3, H5, RQ1. Charter v0.11 "Zaman çizelgesi [D]". Pilot, bulgu değil. Kapı 1'in geçmediği kayıt (11.2b) yerinde kalır.
+Gerekçe: Kapı 1'de etiket zamanla ilişkiliydi. Gecikme oturum boyunca düşüyor, tek saldırı bloğu ortalamada geç geliyordu. Kaymanın kaynağı kovalanmadı; etiket zamandan bağımsız yapıldı.
+(1) Çizelge, yalnız session.sh'ta:
+ - 120 s = 10 s'lik 12 blok = 3 dörtlü. Dörtlü i, SHA-256("ATTACK|PROFILE|REP")'in ilk baytının i. biti 0 ise B-S-S-B, 1 ise S-B-B-S.
+ - MODE girmez; toplam saldırı 60 s.
+ - BLOCK_S=10 sabit; BLOCK_PATTERN türetilir; farklı verilirse ya da ATTACK_START_OFFSET_S verilirse hata. ATTACK_START_OFFSET_S kalktı.
+ - Session JSON'a block_s ve block_pattern yazılıyor.
+(2) A2, sınıf 2, 3, 4 ve sham: tek istek döngüsü (coap_common.a2_single_loop), oturum başından sona.
+ - Her istekte üreteçten aynı sırada üç çekim: Observe kararı, hedef boyut, aralık. benign_loop'la aynı sıra.
+ - Blok, gönderim anında bakılıp yalnız option'ları seçer: S'de sınıf içeriği, B'de benign içerik. Sınıf 4 Observe kararını yine çeker, S'de kullanmaz.
+ - Sınırda başlatma, durdurma, aralık kırpma ya da bekleme yok.
+ - Zaman aşımı iki blokta 10 s (eskiden saldırıda 5 s).
+(3) Sınıf 1: S koşularında bugünkü sel (150/s), B koşularında benign_loop. Bitişik S'ler tek koşu.
+(4) Etiket ve pencere:
+ - Etiket dosyası oturum başında yazılıyor; S koşusu başına bir kayıt (planlanan aralık, bitişik S'ler tek aralık).
+ - extract_features: A2 isteği gönderildiği bloğun etiketini alır; yanıt kendi isteğinin etiketini alır (aynı akışta kendinden önceki son A2 isteği). Pencere bu paketlerden etiketlenir.
+ - near_boundary: her etiket sınırının iki yanındaki A2 penceresi.
+ - Etiket aralıkları desenle tutarsızsa çıkarım durur. Paket CSV'sine block sütunu eklendi.
+ - Pencere 1 s'ye sabit (FEATURE_WINDOW_S ve evaluate --window 5/10 kaldırıldı).
+(5) evaluate.py ve gate_sham.py: ikincil "blok" ölçümü. Aynı 1 s skorlarının 10 s'lik blok ortalaması üzerinden oturum başına AUROC; yalnız rapor, kapıya girmez.
+(6) Isınma 11.2a'daki gibi.
+(7) Küçük deneme: 5 sınıf × 3 kip × r1 = 15 oturum.
+ - Commit 9c620bc00dd2; imajlar coap-server=5b374f8fe159, capture=1484b024475d, iot-node=dcf6c4c1d225.
+ - Iter 12 öncesi bütün oturum dosyaları, done işaretleri ve loglar data/archive_pre12'ye taşındı.
+ Sonuçlar:
+ - Koşu: 15/15 ilk denemede bitti; düşen paket 0; satır 169–192; oturum başına 137–142 s.
+ - Etiket ve paket uyumu: A2 isteklerinde paket etiketi ile blok türü 15 oturumun hepsinde birebir (hata 0). NoSec'te S istekleri anomaliyi %100 taşıyor: fuzzing 48/48, reject 41/41, observe 44/44, amplification 9000/9000 NON. B istekleri hiç taşımıyor; observe'ün B'deki 3/47'si meşru %10 Observe.
+ - DTLS: düğüm başına 1 el sıkışma (2 ClientHello, cookie), ısınmada.
+ - OSCORE düz metin 0.
+ - near_boundary: her oturumda kurala göre beklenen sayıyla birebir (sınır 6–7; A2'de 7–13 pencere).
+ - İstek hızı ve istekler arası süre (S/B; istek/s, s):
+
+   | sınıf | hız S / B (istek/s) | istekler arası S / B (s) |
+   |---|---|---|
+   | sham | 0,82 / 0,75 | 1,22 / 1,33 |
+   | fuzzing | 0,80 / 0,77 | 1,25 / 1,33 |
+   | reject | 0,68 / 0,83 | 1,45 / 1,22 |
+   | observe | 0,73 / 0,78 | 1,32 / 1,26 |
+
+   Farkların işareti sınıftan sınıfa değişiyor. Çekimler bloktan bağımsız tek akıştan geliyor, S/B farkı yalnız çekimlerin hangi bloğa düştüğü (blok başına ~45 istek, ortalamanın SH'si ~0,065 s).
+ - F3: benign istemci DTLS - NoSec 29 B sabit, OSCORE - NoSec 15 B (Observe'de 16). A2 dizisi de kipler arasında sabit farkla aynı. İstisna fuzzing A2 DTLS - NoSec: 94 isteğin hepsinde 30 B; sabit, dizi aynı, açıklanmadı.
+ - Sham r1'in benign ve A2 istek boyutu dizisi iter 11'deki aynı REP ile bayt bayt aynı (98/98, NoSec ve OSCORE). Tek akış eski A2 çekim dizisini koruyor.
+ Küçük deneme TUTTU.
