@@ -1,0 +1,37 @@
+# iter 13.4 prova: matrisin bu isinmayla kosulmamis hucreleri, r1-r2
+amplification nosec - p2 r1
+amplification oscore - p2 r1
+amplification dtls on p2 r1
+reject nosec - p3 r1
+reject oscore - p3 r1
+reject dtls on p3 r1
+reject nosec - p1 r1
+reject oscore - p1 r1
+reject dtls on p1 r1
+observe nosec - p1 r1
+observe oscore - p1 r1
+observe dtls on p1 r1
+fuzzing nosec - p2 r1 libcoap
+fuzzing oscore - p2 r1 libcoap
+fuzzing dtls on p2 r1 libcoap
+reject nosec - p2 r1 libcoap
+reject oscore - p2 r1 libcoap
+reject dtls on p2 r1 libcoap
+amplification nosec - p2 r2
+amplification oscore - p2 r2
+amplification dtls on p2 r2
+reject nosec - p3 r2
+reject oscore - p3 r2
+reject dtls on p3 r2
+reject nosec - p1 r2
+reject oscore - p1 r2
+reject dtls on p1 r2
+observe nosec - p1 r2
+observe oscore - p1 r2
+observe dtls on p1 r2
+fuzzing nosec - p2 r2 libcoap
+fuzzing oscore - p2 r2 libcoap
+fuzzing dtls on p2 r2 libcoap
+reject nosec - p2 r2 libcoap
+reject oscore - p2 r2 libcoap
+reject dtls on p2 r2 libcoap

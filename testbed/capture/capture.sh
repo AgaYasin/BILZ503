@@ -5,7 +5,7 @@
 set -eu
 
 rm -f "$SESSION_FILE"   # önceki koşudan kalan zaman çizelgesi kullanılmasın
-# Isınma işaretleri (iter 11.2): iki düğüm de 2000 isteklik ısınmayı bitirince yazar.
+# Isınma işaretleri (iter 11.2): iki düğüm de ısınmayı (4 x 1000 istek) bitirince yazar.
 WARM_DIR=$(dirname "$SESSION_FILE")
 rm -f "$WARM_DIR/warm_${SESSION_ID}_benign.ok" "$WARM_DIR/warm_${SESSION_ID}_a2.ok"
 CAP_T0=$(date +%s)

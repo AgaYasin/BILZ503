@@ -5,6 +5,7 @@ Bütün oturum değerleri session.sh'ın türettiği ortam değişkenlerinden ge
 """
 import asyncio
 import collections
+import hashlib
 import json
 import os
 import pathlib
@@ -104,7 +105,7 @@ def _build_time(extra_options, qval):
     return m
 
 
-def time_request(extra_options=()):
+def time_request(extra_options=(), target=None):
     """GET /time; benign istemci ve A2 fuzz'ı ORTAK kullanır. İstek, tek bir
     Uri-Query dolgusuyla TAM hedef option-kodlama uzunluğuna (U(SIZE_MIN,SIZE_MAX))
     getirilir. Pad DOĞRUSALDIR: Uri-Query değeri HER ZAMAN uzatılmış-uzunluk
@@ -112,8 +113,10 @@ def time_request(extra_options=()):
     sınır sıçraması YOK. Hedef anomaliden BAĞIMSIZ -> benign ve fuzz'ın final boyut
     dağılımı AYNI (ortalama VE varyans). Tek sistematik fark option yapısında (B).
     Anomaliler elective olduğundan sunucu benign gibi 2.05 döndürür -> yanıt da eşli.
-    Uri-Query başlığı 1 bayt (delta ≤15 küçük) + 1 ext-uzunluk baytı = 2 sabit."""
-    target = RNG.randint(SIZE_MIN, SIZE_MAX)
+    Uri-Query başlığı 1 bayt (delta ≤15 küçük) + 1 ext-uzunluk baytı = 2 sabit.
+    target verilirse (yalnız ısınma) RNG'den çekim YAPILMAZ."""
+    if target is None:
+        target = RNG.randint(SIZE_MIN, SIZE_MAX)
     base = len(_build_time(extra_options, 0).opt.encode())
     vlen = target - base - 2                       # 2 = Uri-Query TLV (başlık + ext-uzunluk)
     assert vlen >= 13, (target, base, vlen)        # doğrusal rejim garantisi (SIZE_MIN yeterli)
@@ -123,6 +126,39 @@ def time_request(extra_options=()):
         vlen += target - cur
         m = _build_time(extra_options, vlen)
     return m
+
+
+# --- Saldırı istek içerikleri: A2 (S blokları) ve ısınma (iki düğüm) ORTAK kullanır ---------
+# Sınıf 2 varyantları (iter 12.3): tekrar içeren 1 ve 4 çıkarıldı. Gerekçe skor değil, libcoap
+# kısıtı: OSCORE'da tekrarlanan Content-Format gönderilemiyor (spike 11a; N1, H1a, H3). Kalan üç
+# varyant sırayla döner: i. S isteği -> FUZZ_KINDS[i % 3].
+FUZZ_KINDS = (0, 2, 3)
+
+
+def fuzz_options(i):
+    """i. S isteğinin option-yapı anomalileri. Hepsi ELECTIVE (çift numara) bilinmeyen option'lar;
+    sunucu benign gibi 2.05 döndürür (RFC 7252: elective bilinmeyen yok sayılır), yanıt da eşli.
+    Boyut telafisi time_request'te. (Sunucunun REDDETTİĞİ anomaliler ayrı sınıf: reject.)"""
+    kind = FUZZ_KINDS[i % len(FUZZ_KINDS)]
+    if kind == 0:
+        # Bilinmeyen ELECTIVE option (çift numara = elective), 2 baytlık opak değer
+        return [OptionNumber(100).create_option(value=b"\x01\x02")]
+    elif kind == 2:
+        # Bilinmeyen elective option yığını (yüksek unknown sayısı), her biri 1 bayt
+        return [OptionNumber(n).create_option(value=b"\x01") for n in (100, 102, 104, 106)]
+    else:
+        # Birkaç bilinmeyen elective option (yapı anomalisi, her biri 1 bayt)
+        return [OptionNumber(n).create_option(value=b"\x01") for n in (70, 72, 74)]
+
+
+# Bilinmeyen kritik option numarası: tek (kritik), hiçbir kayıtlı option ile
+# çakışmayan, Uri-Query'den (15) küçük olmayan ki delta kodlaması basit kalsın.
+REJECT_CRIT_OPT = 71
+
+
+def reject_options(i):
+    """Reddedilen istek: bilinmeyen kritik option 71 (her istekte aynı)."""
+    return [OptionNumber(REJECT_CRIT_OPT).create_option(value=b"\x01")]
 
 
 def load_psk():
@@ -234,25 +270,53 @@ async def benign_loop(ctx, until=None, tag=""):
         await asyncio.sleep(delay)
 
 
-# Isınma (iter 11.2, charter [D]): oturum saati başlamadan her düğüm KENDİ bağlamıyla
-# art arda WARMUP_N GET /time gönderir (beklemesiz, Observe'süz, Uri-Query'siz). Sabit
-# istektir: uygulama RNG'sinden HİÇ çekmez, istek dizisi (F3) kaymaz. Aynı bağlam oturumda
-# sürer (tek DTLS oturumu, OSCORE sayacı kaldığı yerden). Bitince /data'ya hazır işareti
-# yazılır; capture iki işareti görünce start_ts'i yazar. Isınma paketleri pcap'te t<0'da
-# kalır, extract_features T0 <= ts < T1 dışını zaten almaz. Kipe ve ATTACK'a bakmaz.
-WARMUP_N = 2000
+# Simetrik ısınma (iter 13.2, charter v0.12 [D]; kural 6, 7): oturum saati başlamadan her düğüm
+# KENDİ bağlamıyla art arda, beklemesiz 4 x WARMUP_PER_KIND istek gönderir: normal, fuzzing (üç
+# varyant sırayla), reject (option 71), Observe=0. Hepsi oturumdaki gibi Uri-Query dolgulu. Böylece
+# sunucunun oturumda kullanılan her /time yolu eşit ısınmış olur (iter 11-12'de yalnız düz GET vardı).
+# Plan (sıra ve boyutlar) SABİT tohumlu ayrı bir üreteçten gelir: iki düğümde, bütün sınıf, kip,
+# profil, REP ve yığınlarda AYNI; uygulama RNG'sinden HİÇ çekmez, istek dizisi (F3) kaymaz.
+# Aynı bağlam oturumda sürer (tek DTLS oturumu, OSCORE sayacı kaldığı yerden). Bitince /data'ya
+# hazır işareti yazılır; capture iki işareti görünce start_ts'i yazar; ısınma t<0'da kalır.
+WARMUP_KINDS = ("normal", "fuzzing", "reject", "observe")
+WARMUP_PER_KIND = 1000
+
+
+def warmup_plan():
+    """[(tür, türün kaçıncı isteği, hedef option uzunluğu)]; her çağrıda aynı liste."""
+    r = random.Random(int(hashlib.sha256(b"ISINMA").hexdigest()[:16], 16))
+    kinds = [k for k in WARMUP_KINDS for _ in range(WARMUP_PER_KIND)]
+    r.shuffle(kinds)
+    seen, plan = collections.Counter(), []
+    for k in kinds:
+        plan.append((k, seen[k], r.randint(SIZE_MIN, SIZE_MAX)))
+        seen[k] += 1
+    return plan
+
+
+def warmup_options(kind, i):
+    if kind == "fuzzing":
+        return fuzz_options(i)
+    if kind == "reject":
+        return reject_options(i)
+    if kind == "observe":
+        return [OptionNumber.OBSERVE.create_option(value=0)]
+    return []
 
 
 async def warmup(ctx, role):
+    plan = warmup_plan()
     t0 = time.time()
-    errors = collections.Counter()
-    for _ in range(WARMUP_N):
+    errors, codes = collections.Counter(), collections.Counter()
+    for kind, i, target in plan:
         try:
-            await asyncio.wait_for(ctx.request(Message(code=GET, uri=uri("/time"))).response, timeout=10)
+            req = time_request(warmup_options(kind, i), target)
+            resp = await asyncio.wait_for(ctx.request(req).response, timeout=10)
+            codes[f"{kind}:{resp.code.dotted}"] += 1
         except Exception as e:  # sayılır, ısınma sürer
             errors[type(e).__name__] += 1
-    print(f"ISINMA rol={role} n={WARMUP_N} sure={time.time() - t0:.1f}s hata={sum(errors.values())} "
-          f"hata_turleri={dict(errors)}", flush=True)
+    print(f"ISINMA rol={role} n={len(plan)} sure={time.time() - t0:.1f}s hata={sum(errors.values())} "
+          f"hata_turleri={dict(errors)} kodlar={dict(sorted(codes.items()))}", flush=True)
     marker = pathlib.Path(os.path.dirname(env("SESSION_FILE"))) / f"warm_{env('SESSION_ID')}_{role}.ok"
     tmp = marker.with_suffix(".tmp")
     tmp.write_text(f"{time.time():.3f}\n")

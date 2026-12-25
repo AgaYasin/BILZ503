@@ -7,7 +7,7 @@
  *                   kodlama uzunluğu. libcoap'ta Uri-Host yok ve token kendi uzunluğunda kalır;
  *                   tek Uri-Query dolgusu mesajı bu uzunluğa getirir (doğrusal rejim, >= 13 B).
  *   aralik_s      : yanıttan sonraki bekleme (U(0,5;2,0)), kırpılmaz.
- * Akış: ısınma (2000 GET /time, beklemesiz) -> işaret dosyası -> oturum dosyası (start_ts) ->
+ * Akış: ısınma (WARM_FILE planı: normal, fuzzing, reject, Observe; beklemesiz, dolgulu) -> işaret dosyası -> oturum dosyası (start_ts) ->
  * tek istek döngüsü. A2'de blok (BLOCK_PATTERN, BLOCK_S) gönderim anında bakılır ve YALNIZ içeriği
  * seçer: S'de fuzzing varyantı [0,2,3][i%3] ya da bilinmeyen kritik option 71; B'de benign.
  * Oturum bitince (start + SESSION_DURATION_S + 1) oturum kapatılır (DTLS close_notify oturum dışı),
@@ -23,7 +23,6 @@
 #include <unistd.h>
 
 #define MAXROWS 2000
-#define WARMUP_N 2000
 #define REQ_TIMEOUT_MS 10000
 
 static int obs_[MAXROWS], len_[MAXROWS];
@@ -129,6 +128,20 @@ static int request(const opt_t *opts, int n) {
   return got ? got_code : -2;
 }
 
+/* İsteği tek Uri-Query dolgusuyla hedef CoAP uzunluğuna getirip gönderir:
+ * 4 + token + option'lar == target (token kendi uzunluğunda). -3: doğrusal rejim dışı. */
+static int request_padded(opt_t *o, int n, int target) {
+  new_token();
+  int qi = 0; o[n++] = (opt_t){COAP_OPTION_URI_QUERY, 13, (const uint8_t *)QBUF};
+  sort_opts(o, n);
+  for (int m = 0; m < n; m++) if (o[m].num == COAP_OPTION_URI_QUERY) qi = m;
+  long q = (long)target - 4 - (long)cur_tkl - (long)opts_encoded_len(o, n) + 13;
+  if (q < 13 || q > 268) { fprintf(stderr, "dolgu dogrusal rejim disinda: %ld\n", q); return -3; }
+  memset(QBUF, 'x', (size_t)q);
+  o[qi].len = (size_t)q;
+  return request(o, n);
+}
+
 static void idle(double seconds) {
   double end = now() + seconds;
   while (now() < end) {
@@ -223,13 +236,28 @@ int main(void) {
   if (!ses) { fprintf(stderr, "oturum kurulamadi\n"); return 2; }
   sleep(2);   /* sunucu ayağa kalksın (aiocoap düğümüyle aynı) */
 
-  /* ısınma: 2000 sabit GET /time, beklemesiz, Observe'süz, Uri-Query'siz */
-  opt_t path[1] = {{COAP_OPTION_URI_PATH, 4, (const uint8_t *)"time"}};
-  double tw = now(); int werr = 0;
-  for (int i = 0; i < WARMUP_N; i++) { new_token(); if (request(path, 1) < 0) werr++; }
-  printf("ISINMA rol=%s n=%d sure=%.1fs hata=%d\n", role, WARMUP_N, now() - tw, werr);
+  /* simetrik ısınma (iter 13.2): coap_common.warmup_plan'ın dosyası; dört tür karışık sırada */
+  const opt_t path = {COAP_OPTION_URI_PATH, 4, (const uint8_t *)"time"};
+  FILE *wf = fopen(envd("WARM_FILE", ""), "r");
+  if (!wf) { fprintf(stderr, "isinma plani yok\n"); return 2; }
+  double tw = now(); int werr = 0, wn = 0, wk[4] = {0};
+  while (fgets(line, sizeof(line), wf)) {
+    int kind, idx, target;
+    if (line[0] == '#' || sscanf(line, "%d %d %d", &kind, &idx, &target) != 3) continue;
+    opt_t o[16]; int n = 0;
+    o[n++] = path;
+    if (kind == 1) n = add_fuzz(o, n, idx);
+    else if (kind == 2) o[n++] = (opt_t){71, 1, &ONE};
+    else if (kind == 3) o[n++] = (opt_t){COAP_OPTION_OBSERVE, 0, NULL};
+    int want = kind == 2 ? COAP_RESPONSE_CODE(402) : COAP_RESPONSE_CODE(205);
+    if (request_padded(o, n, target) != want) werr++; else wk[kind & 3]++;
+    wn++;
+  }
+  fclose(wf);
+  printf("ISINMA rol=%s n=%d sure=%.1fs hata=%d normal=%d fuzzing=%d reject=%d observe=%d (beklenen kodla)\n",
+         role, wn, now() - tw, werr, wk[0], wk[1], wk[2], wk[3]);
   fflush(stdout);
-  if (werr) { fprintf(stderr, "ISINMA HATASI: %d istek yanitsiz; oturum baslamaz\n", werr); return 2; }
+  if (werr || !wn) { fprintf(stderr, "ISINMA HATASI: %d istek yanitsiz; oturum baslamaz\n", werr); return 2; }
   char marker[512], tmp[520];
   snprintf(marker, sizeof(marker), "%s", envd("WARM_MARKER", ""));
   snprintf(tmp, sizeof(tmp), "%s.tmp", marker);
@@ -251,23 +279,15 @@ int main(void) {
     int k = (int)(t / bs);
     char blk = (is_a2 && t >= 0 && k < (int)strlen(pat)) ? pat[k] : 'B';
     opt_t o[16]; int n = 0;
-    o[n++] = path[0];
+    o[n++] = path;
     if (obs_[j]) o[n++] = (opt_t){COAP_OPTION_OBSERVE, 0, NULL};
     if (blk == 'S') {
       if (is_fuzz) n = add_fuzz(o, n, si);
       else o[n++] = (opt_t){71, 1, &ONE};
       si++;
     }
-    /* Uri-Query dolgusu: 4 + token + option'lar == hedef uzunluk (token kendi uzunluğunda) */
-    new_token();
-    int qi = n; o[n++] = (opt_t){COAP_OPTION_URI_QUERY, 13, (const uint8_t *)QBUF};
-    sort_opts(o, n);
-    for (int m = 0; m < n; m++) if (o[m].num == COAP_OPTION_URI_QUERY) qi = m;
-    long q = (long)len_[j] - 4 - (long)cur_tkl - (long)opts_encoded_len(o, n) + 13;
-    if (q < 13 || q > 268) { fprintf(stderr, "dolgu dogrusal rejim disinda: %ld\n", q); return 3; }
-    memset(QBUF, 'x', (size_t)q);
-    o[qi].len = (size_t)q;
-    int c = request(o, n);
+    int c = request_padded(o, n, len_[j]);
+    if (c == -3) return 3;
     if ((int)cur_tkl < tkl_min) tkl_min = (int)cur_tkl;
     if ((int)cur_tkl > tkl_max) tkl_max = (int)cur_tkl;
     nreq++;

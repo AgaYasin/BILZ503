@@ -1,0 +1,13 @@
+# iter 13.2 kucuk deneme: {fuzzing, reject, observe, sham} x 3 kip x p2 r1 (simetrik isinma)
+fuzzing nosec - p2 r1
+fuzzing oscore - p2 r1
+fuzzing dtls on p2 r1
+reject nosec - p2 r1
+reject oscore - p2 r1
+reject dtls on p2 r1
+observe nosec - p2 r1
+observe oscore - p2 r1
+observe dtls on p2 r1
+sham nosec - p2 r1
+sham oscore - p2 r1
+sham dtls on p2 r1

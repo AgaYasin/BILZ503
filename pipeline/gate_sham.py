@@ -10,12 +10,14 @@ pencereleri, leave-one-REP-out, RF(200, random_state=seed), oturum başına AURO
 yalnız rapor, kapıya girmez): aynı 1 s skorlarının 10 s'lik blok ortalaması üzerinden AUROC.
 """
 import argparse
+import itertools
 import glob
 import os
 import re
 
 import numpy as np
 import pandas as pd
+from joblib import Parallel, delayed
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import roc_auc_score
 
@@ -45,25 +47,33 @@ d0 = df[(df["near_boundary"] == 0) & (df["source"] == "A2")]
 print(f"KAPI: sham {args.profile}, REP={REPS}, seed={args.seed}; olcut {GATE_LO}-{GATE_HI}, gruplar {GATE_GROUPS}")
 print("PILOT VERI: bulgu degil.\n")
 
+GROUPS = ["A", "M+B", "A+M+B"]
+
+
+def cell(m, g, r):
+    """Tek hücre (kip, grup, test oturumu): pencere ve blok AUROC. n_jobs sonucu değiştirmez."""
+    d = d0[d0["mode"] == m]
+    cols = [c for x in g.split("+") for c in G[x]]
+    tr, te = d[d["repetition"] != r], d[d["repetition"] == r]
+    assert not set(tr["repetition"]) & set(te["repetition"])
+    if te.empty or tr["y"].nunique() < 2 or te["y"].nunique() < 2:
+        return None, None
+    mdl = RandomForestClassifier(n_estimators=200, random_state=args.seed, n_jobs=1).fit(tr[cols], tr["y"])
+    sc = mdl.predict_proba(te[cols])[:, 1]
+    b = te.assign(score=sc, blk=te["window_index"] // 10).groupby("blk").agg(y=("y", "mean"), score=("score", "mean"))
+    b["score"] = b["score"].round(9)   # eşit skorların ortalaması son bitte farklılaşmasın (sahte sıralama)
+    assert b["y"].isin([0, 1]).all(), "blok icinde karisik etiket"
+    return roc_auc_score(te["y"], sc), (roc_auc_score(b["y"], b["score"]) if b["y"].nunique() == 2 else None)
+
+
+keys = list(itertools.product(MODES, GROUPS, REPS))
+res = dict(zip(keys, Parallel(n_jobs=min(12, os.cpu_count() or 1))(delayed(cell)(*k) for k in keys)))
+
 rows, sess_rows = [], []
 for m in MODES:
-    d = d0[d0["mode"] == m]
-    for g in ["A", "M+B", "A+M+B"]:
-        cols = [c for x in g.split("+") for c in G[x]]
-        per, blk_per = {}, {}
-        for r in REPS:
-            tr, te = d[d["repetition"] != r], d[d["repetition"] == r]
-            assert not set(tr["repetition"]) & set(te["repetition"])
-            if te.empty or tr["y"].nunique() < 2 or te["y"].nunique() < 2:
-                continue
-            mdl = RandomForestClassifier(n_estimators=200, random_state=args.seed, n_jobs=-1).fit(tr[cols], tr["y"])
-            sc = mdl.predict_proba(te[cols])[:, 1]
-            per[r] = roc_auc_score(te["y"], sc)
-            b = te.assign(score=sc, blk=te["window_index"] // 10).groupby("blk").agg(y=("y", "mean"), score=("score", "mean"))
-            b["score"] = b["score"].round(9)   # eşit skorların ortalaması son bitte farklılaşmasın (sahte sıralama)
-            assert b["y"].isin([0, 1]).all(), "blok icinde karisik etiket"
-            if b["y"].nunique() == 2:
-                blk_per[r] = roc_auc_score(b["y"], b["score"])
+    for g in GROUPS:
+        per = {r: res[m, g, r][0] for r in REPS if res[m, g, r][0] is not None}
+        blk_per = {r: res[m, g, r][1] for r in REPS if res[m, g, r][1] is not None}
         v = np.array([per[r] for r in REPS if r in per])
         rng = np.random.default_rng(args.seed)
         means = [v[rng.integers(0, len(v), len(v))].mean() for _ in range(args.boot)]

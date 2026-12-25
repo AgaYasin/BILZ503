@@ -16,7 +16,8 @@ import os
 import pathlib
 import sys
 
-from coap_common import OBSERVE_P, RNG, SIZE_MAX, SIZE_MIN, env, seed_rng, wait_for_session, write_labels
+from coap_common import (OBSERVE_P, RNG, SIZE_MAX, SIZE_MIN, WARMUP_KINDS, env, seed_rng, wait_for_session,
+                         warmup_plan, write_labels)
 
 AIOCOAP_HDR, AIOCOAP_TKL = 4, 2
 N_ROWS = 600            # 120 s'de en çok ~240 istek (en kısa aralık 0,5 s)
@@ -33,6 +34,14 @@ def write_schedule(path):
             f.write(f"{obs} {AIOCOAP_HDR + AIOCOAP_TKL + target} {delay!r}\n")
 
 
+def write_warmup(path):
+    """Isınma planı (coap_common.warmup_plan; aiocoap'la aynı sıra ve hedef uzunluk)."""
+    with open(path, "w") as f:
+        f.write("# tur(0 normal,1 fuzzing,2 reject,3 observe) sira hedef_uzunluk\n")
+        for kind, i, target in warmup_plan():
+            f.write(f"{WARMUP_KINDS.index(kind)} {i} {AIOCOAP_HDR + AIOCOAP_TKL + target}\n")
+
+
 async def main(role):
     assert env("STACK") == "libcoap"
     if role == "a2":
@@ -40,9 +49,11 @@ async def main(role):
     seed_rng(role)
     sched = f"/tmp/sched_{role}.tsv"
     write_schedule(sched)
+    warm = f"/tmp/warm_{role}.tsv"
+    write_warmup(warm)
     marker = pathlib.Path(os.path.dirname(env("SESSION_FILE"))) / f"warm_{env('SESSION_ID')}_{role}.ok"
     proc = await asyncio.create_subprocess_exec(
-        CLIENT, env={**os.environ, "ROLE": role, "SCHED_FILE": sched, "WARM_MARKER": str(marker)})
+        CLIENT, env={**os.environ, "ROLE": role, "SCHED_FILE": sched, "WARM_FILE": warm, "WARM_MARKER": str(marker)})
     if role == "a2":
         wait = asyncio.ensure_future(wait_for_session(timeout=300))
         done, _ = await asyncio.wait({wait, asyncio.ensure_future(proc.wait())},

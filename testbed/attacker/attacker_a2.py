@@ -36,7 +36,7 @@ import aiocoap
 from aiocoap import GET, Message
 from aiocoap.numbers.optionnumbers import OptionNumber
 
-from coap_common import env, run_a2, seed_rng, tracked_request, uri
+from coap_common import env, fuzz_options, reject_options, run_a2, seed_rng, tracked_request, uri
 
 ATTACK = env("ATTACK")
 
@@ -74,44 +74,12 @@ def amplification_factory(ctx, clock):
     return [asyncio.create_task(amp_worker(ctx, clock, next_slot)) for _ in range(CONC)]
 
 
-# Sınıf 2 varyantları (iter 12.3): tekrar içeren 1 ve 4 çıkarıldı. Gerekçe skor değil, libcoap
-# kısıtı: OSCORE'da tekrarlanan Content-Format gönderilemiyor (spike 11a; N1, H1a, H3). Kalan üç
-# varyant sırayla döner: i. S isteği -> FUZZ_KINDS[i % 3].
-FUZZ_KINDS = (0, 2, 3)
-
-
-def fuzz_options(i):
-    """i. S isteğinin option-yapı anomalileri. Hepsi ELECTIVE (çift numara) bilinmeyen option'lar;
-    sunucu benign gibi 2.05 döndürür (RFC 7252: elective bilinmeyen yok sayılır), yanıt da eşli.
-    Boyut telafisi time_request'te. (Sunucunun REDDETTİĞİ anomaliler ayrı sınıf: reject.)"""
-    kind = FUZZ_KINDS[i % len(FUZZ_KINDS)]
-    if kind == 0:
-        # Bilinmeyen ELECTIVE option (çift numara = elective), 2 baytlık opak değer
-        return [OptionNumber(100).create_option(value=b"\x01\x02")]
-    elif kind == 2:
-        # Bilinmeyen elective option yığını (yüksek unknown sayısı), her biri 1 bayt
-        return [OptionNumber(n).create_option(value=b"\x01") for n in (100, 102, 104, 106)]
-    else:
-        # Birkaç bilinmeyen elective option (yapı anomalisi, her biri 1 bayt)
-        return [OptionNumber(n).create_option(value=b"\x01") for n in (70, 72, 74)]
-
-
 def fuzzing_s(i, obs):
     """S bloğu içeriği: i. fuzz varyantı + (tek akıştan çekilmiş) meşru Observe kararı."""
     return fuzz_options(i) + obs
 
 
 # --- Sunucu-reddi (sınıf 3) ----------------------------------------------------
-# Bilinmeyen kritik option numarası: tek (kritik), hiçbir kayıtlı option ile
-# çakışmayan, Uri-Query'den (15) küçük olmayan ki delta kodlaması basit kalsın.
-REJECT_CRIT_OPT = 71
-
-
-def reject_options(i):
-    """Reddedilen istek: bilinmeyen kritik option 71 (her istekte aynı)."""
-    return [OptionNumber(REJECT_CRIT_OPT).create_option(value=b"\x01")]
-
-
 def reject_s(i, obs):
     """S bloğu içeriği: bilinmeyen kritik option 71 + meşru Observe kararı."""
     return reject_options(i) + obs
