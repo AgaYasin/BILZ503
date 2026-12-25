@@ -365,3 +365,30 @@ SAPMALAR:
  - (i) OpenSSL: düğüm tabanı (python:3.12-slim, trixie) OpenSSL 3.5 ile libcoap DTLS el sıkışması kurulamadı (SSL_connect hatası; duman testi, veri kümesine girmedi). libcoap spike'taki gibi bookworm'da derlendi; OpenSSL 3.0.22 statik bağlandı (ldd'de libssl yok; /app/libcoap.version).
  - (ii) Küçük deneme 5 istek yerine tam oturum.
  - (iii) aiocoap token sıçraması (yukarıda) önceden de vardı. Boyuta 1 B olarak giriyor, token uzunluğu öznitelik değil; bloklu çizelgede etiketle ilişkisi yok. Düzeltilmedi, raporlanıyor.
+
+Karar 12.3b: Çapraz-yığın pilotu (feat/block-schedule). N1, H1a, H3, H5, kural 7. PİLOT, BULGU DEĞİL; 2 REP, yorum yok.
+Koşu:
+ - {fuzzing, reject} × 3 kip × {aiocoap, libcoap} × p2 × r1–r2 = 24 oturum. r1 yarısı küçük denemeden (12.3a); r2 commit 82f3e51291b2.
+ - 24/24 ilk denemede bitti, düşen paket 0, satır 167–183, oturum başına 136–143 s.
+ - r2'de istek boyutu dizisi 6 hücrenin 6'sında iki yığında bayt bayt aynı (benign ve A2). Yanıt kodları: libcoap S fuzzing 2.05, reject 4.02. OSCORE düz metin 0. DTLS 0xC0A8; close_notify oturum dışı.
+evaluate.py (--stack aiocoap ana tablolar; sham r1–r20 dahil, fuzzing/reject r1–r2):
+Çapraz yığın (aynı düğüm, RF, oturum-başı ortalama; çapraz | sınanan yığının kendi içi; A / M+B / A+M+B):
+  fuzzing nosec  aio->lib 0,55|0,71  1,00|1,00  1,00|1,00   lib->aio 0,66|0,81  1,00|1,00  1,00|1,00
+  fuzzing oscore aio->lib 0,61|0,62  0,52|0,52  0,62|0,64   lib->aio 0,62|0,70  0,52|0,52  0,63|0,71
+  fuzzing dtls   aio->lib 0,72|0,70  0,50|0,50  0,71|0,68   lib->aio 0,68|0,73  0,50|0,50  0,68|0,74
+  reject  nosec  aio->lib 0,94|0,96  1,00|1,00  1,00|1,00   lib->aio 0,95|0,98  1,00|1,00  1,00|1,00
+  reject  oscore aio->lib 0,97|0,94  0,50|0,53  0,97|0,94   lib->aio 0,94|0,96  0,49|0,55  0,94|0,96
+  reject  dtls   aio->lib 0,96|0,96  0,50|0,50  0,97|0,96   lib->aio 0,93|0,96  0,50|0,50  0,93|0,97
+Ana tablo, aiocoap, aynı düğüm, RF (A / M+B / A+M+B; blok düzeyi parantezde):
+  fuzzing nosec 0,81/1,00/1,00 (1,00/1,00/1,00); oscore 0,70/0,52/0,71 (0,92/0,58/0,89); dtls 0,73/0,50/0,74 (0,92/0,50/0,92)
+  reject nosec 0,98/1,00/1,00; oscore 0,96/0,55/0,96; dtls 0,96/0,50/0,97 (blok A 1,00)
+  sham (20 REP) nosec 0,51/0,50/0,51; oscore 0,49/0,51/0,50; dtls 0,49/0,50/0,49
+Gözlem (teşhis, yorum değil): istek->yanıt gecikmesi (medyan ms; A2-benign / saldırı):
+ - fuzzing: NoSec 0,34/0,46, OSCORE 0,53/0,64, DTLS 0,58/0,72.
+ - reject: 0,34/0,44, 0,52/0,62, 0,57/0,70.
+ - sham: fark yok (0,34/0,35, 0,52/0,53, 0,58/0,58).
+ - Sunucu bilinmeyen option'lı istekleri ~0,1 ms geç yanıtlıyor. Fuzzing'in şifreli kiplerdeki A değerleri (0,70–0,73) zaman kestirmesi değil, sunucu işleme süresi farkı olabilir. İstek boyutu eşli (fuzzing DTLS istek 158,3 / 159,1 B, d=+0,05). Doğrulayıcı koşu olmadan hüküm yok.
+F2 (istek-yanıt eşlemeli): eşleşmeyen yanıt 0 (9 hücre). p2'de Observe'süz isteğe verilen yanıtlar beklendiği gibi dağınık (33–34 farklı boy). p3 bu pilotta yok, tek-boy denetimi koşulmadı.
+SAPMA:
+ - evaluate.py'nin blok ölçümü tum_benign negatifinde aynı 10 s'deki benign istemci ve A2 pencerelerini tek bloğa topluyordu ("blok içinde karışık etiket" ile durdu). Blok artık (oturum, kaynak, 10 s); kapı betiği yalnız A2 kullandığından etkilenmedi.
+ - MLP yakınsama uyarısı 116.

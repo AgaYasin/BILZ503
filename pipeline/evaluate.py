@@ -167,7 +167,8 @@ def block_auroc(pred):
     üzerinden AUROC (blok etiketi = pencerelerinin etiketi; near_boundary zaten dışarıda)."""
     if pred.empty or "win" not in pred:
         return np.nan
-    b = pred.assign(blk=pred["win"] // BLOCK_S).groupby(["session_id", "blk"]).agg(
+    # blok = (oturum, kaynak, 10 s): tum_benign'de benign istemcinin pencereleri ayrı blok
+    b = pred.assign(blk=pred["win"] // BLOCK_S).groupby(["session_id", "src", "blk"]).agg(
         y=("y", "mean"), score=("score", "mean")).reset_index()
     b["score"] = b["score"].round(9)   # eşit skorların ortalaması son bitte farklılaşmasın (sahte sıralama)
     assert b["y"].isin([0, 1]).all(), "blok icinde karisik etiket"
@@ -204,7 +205,7 @@ def cv_predict(d, cols, mname, split, seed, ycol="y"):
                 continue
             m = model(mname, seed).fit(tr[cols], tr[ycol])
             out.append(pd.DataFrame({"session_id": te["session_id"].to_numpy(), "y": te[ycol].to_numpy(),
-                                     "win": te["window_index"].to_numpy(),
+                                     "win": te["window_index"].to_numpy(), "src": te["source"].to_numpy(),
                                      "score": m.predict_proba(te[cols])[:, 1]}))
     else:
         skf = StratifiedKFold(n_splits=len(REPS), shuffle=True, random_state=seed)
@@ -212,10 +213,10 @@ def cv_predict(d, cols, mname, split, seed, ycol="y"):
             tr, te = d.iloc[tri], d.iloc[tei]
             m = model(mname, seed).fit(tr[cols], tr[ycol])
             out.append(pd.DataFrame({"session_id": te["session_id"].to_numpy(), "y": te[ycol].to_numpy(),
-                                     "win": te["window_index"].to_numpy(),
+                                     "win": te["window_index"].to_numpy(), "src": te["source"].to_numpy(),
                                      "score": m.predict_proba(te[cols])[:, 1]}))
     if not out:
-        return pd.DataFrame(columns=["session_id", "y", "win", "score"])
+        return pd.DataFrame(columns=["session_id", "y", "win", "src", "score"])
     return pd.concat(out, ignore_index=True)
 
 
@@ -281,8 +282,8 @@ def cross_stack(a, mo, cols, train_stack, test_stack):
             continue
         m = model("rf", args.seed).fit(tr[cols], tr["y"])
         out.append(pd.DataFrame({"session_id": te["session_id"].to_numpy(), "y": te["y"].to_numpy(),
-                                 "win": te["window_index"].to_numpy(), "score": m.predict_proba(te[cols])[:, 1]}))
-    pred = pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["session_id", "y", "win", "score"])
+                                 "win": te["window_index"].to_numpy(), "src": te["source"].to_numpy(), "score": m.predict_proba(te[cols])[:, 1]}))
+    pred = pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["session_id", "y", "win", "src", "score"])
     within = te_all
     wpred = []
     for r in sorted(within["repetition"].unique(), key=lambda x: int(x[1:])):
@@ -291,8 +292,8 @@ def cross_stack(a, mo, cols, train_stack, test_stack):
             continue
         m = model("rf", args.seed).fit(tr[cols], tr["y"])
         wpred.append(pd.DataFrame({"session_id": te["session_id"].to_numpy(), "y": te["y"].to_numpy(),
-                                   "win": te["window_index"].to_numpy(), "score": m.predict_proba(te[cols])[:, 1]}))
-    wp = pd.concat(wpred, ignore_index=True) if wpred else pd.DataFrame(columns=["session_id", "y", "win", "score"])
+                                   "win": te["window_index"].to_numpy(), "src": te["source"].to_numpy(), "score": m.predict_proba(te[cols])[:, 1]}))
+    wp = pd.concat(wpred, ignore_index=True) if wpred else pd.DataFrame(columns=["session_id", "y", "win", "src", "score"])
     return metrics(pred, args.seed), metrics(wp, args.seed)
 
 
