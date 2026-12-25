@@ -8,7 +8,7 @@ ATTACK ortam değişkeni saldırı sınıfını seçer:
 
   amplification : HACİMSEL. /large'a sürdürülebilir ~150/sn NON flood. Sinyal
                   hacimde (A-öznitelikleri). Her modda tespit edilir.
-  fuzzing       : SEMANTİK. Benign ile AYNI hızda (U(0.5,2.0) sn) ve AYNI hedefe
+  fuzzing       : SEMANTİK (iter 12.3: üç bilinmeyen-elective varyantı). Benign ile AYNI hızda (U(0.5,2.0) sn) ve AYNI hedefe
                   (GET /time) giden, ama option YAPISI bozuk CoAP istekleri.
                   Anomali BOYUT/HIZA değil option yapısına girsin diye option
                   değerleri küçük tutulur (A-uzayında benign'e benzer; sinyal
@@ -74,37 +74,26 @@ def amplification_factory(ctx, clock):
     return [asyncio.create_task(amp_worker(ctx, clock, next_slot)) for _ in range(CONC)]
 
 
-def fuzz_options(i):
-    """i. varyantın option-yapı anomalileri (liste). Hepsi ELECTIVE (çift numara)
-    ve sunucunun KABUL ettiği (benign gibi 2.05 döndürdüğü) anomaliler: bilinmeyen
-    elective option (RFC 7252: elective bilinmeyen MUTLAKA yok sayılır) ve tekil
-    option tekrarı. Böylece YANIT da benign'le aynı boyutta kalır; tek sistematik
-    fark option YAPISINDA (B). Boyut telafisi time_request'te yapılır.
+# Sınıf 2 varyantları (iter 12.3): tekrar içeren 1 ve 4 çıkarıldı. Gerekçe skor değil, libcoap
+# kısıtı: OSCORE'da tekrarlanan Content-Format gönderilemiyor (spike 11a; N1, H1a, H3). Kalan üç
+# varyant sırayla döner: i. S isteği -> FUZZ_KINDS[i % 3].
+FUZZ_KINDS = (0, 2, 3)
 
-    NOT (iterasyon 5 bulgusu): Sunucunun REDDETTİĞİ anomaliler (ör. ETAG'ı 9 bayt
-    yapmak -> 4.02 Bad Option) daha büyük bir yanıt üretir ve bu, şifreleme altında
-    bile yanıt-boyutu yan-kanalından A'ya sızar. Bu yüzden 'gerçekten metadata-eşli'
-    semantik saldırı, sunucunun kabul ettiği anomalilerle sınırlıdır; badlen/kritik
-    reddi AYRI (A-tespit edilebilir) bir sınıftır (bkz. decisions.md)."""
-    kind = i % 5
+
+def fuzz_options(i):
+    """i. S isteğinin option-yapı anomalileri. Hepsi ELECTIVE (çift numara) bilinmeyen option'lar;
+    sunucu benign gibi 2.05 döndürür (RFC 7252: elective bilinmeyen yok sayılır), yanıt da eşli.
+    Boyut telafisi time_request'te. (Sunucunun REDDETTİĞİ anomaliler ayrı sınıf: reject.)"""
+    kind = FUZZ_KINDS[i % len(FUZZ_KINDS)]
     if kind == 0:
         # Bilinmeyen ELECTIVE option (çift numara = elective), 2 baytlık opak değer
         return [OptionNumber(100).create_option(value=b"\x01\x02")]
-    elif kind == 1:
-        # Tekil olması gereken option'ın tekrarı (iki CONTENT_FORMAT, elective)
-        return [OptionNumber.CONTENT_FORMAT.create_option(value=0),
-                OptionNumber.CONTENT_FORMAT.create_option(value=0)]
     elif kind == 2:
         # Bilinmeyen elective option yığını (yüksek unknown sayısı), her biri 1 bayt
         return [OptionNumber(n).create_option(value=b"\x01") for n in (100, 102, 104, 106)]
-    elif kind == 3:
+    else:
         # Birkaç bilinmeyen elective option (yapı anomalisi, her biri 1 bayt)
         return [OptionNumber(n).create_option(value=b"\x01") for n in (70, 72, 74)]
-    else:
-        # Bilinmeyen elective + tekrar karışımı
-        return [OptionNumber(100).create_option(value=b"\x01"),
-                OptionNumber.CONTENT_FORMAT.create_option(value=0),
-                OptionNumber.CONTENT_FORMAT.create_option(value=0)]
 
 
 def fuzzing_s(i, obs):
@@ -157,4 +146,8 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    if os.environ.get("STACK") == "libcoap":
+        import libcoap_node
+        asyncio.run(libcoap_node.main("a2"))
+    else:
+        asyncio.run(main())

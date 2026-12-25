@@ -3,7 +3,7 @@
 #
 #   sh testbed/run_matrix.sh liste.txt
 #
-# Liste satırı:  ATTACK MODE COOKIE PROFILE REP   (COOKIE boşsa "-"; # ile başlayan satır yorum)
+# Liste satırı:  ATTACK MODE COOKIE PROFILE REP [STACK]   (COOKIE boşsa "-"; STACK yoksa aiocoap; # yorum)
 #   reject nosec - p2 r1
 #   reject dtls on p3 r2
 #
@@ -69,14 +69,16 @@ attempt() {  # SID LOGPREFIX -> 0 bitti, 1 başarısız (sebep stdout'a)
 # Liste fd 3'ten okunur: döngü içindeki docker komutları stdin'i tüketemesin.
 CLEAN_LIST=$(mktemp)
 tr -d '\r' < "$LIST" > "$CLEAN_LIST"
-while read -r ATTACK MODE COOKIE PROFILE REP <&3; do
+while read -r ATTACK MODE COOKIE PROFILE REP STACK <&3; do
     case "$ATTACK" in ''|'#'*) continue ;; esac
     [ "$COOKIE" = "-" ] && COOKIE=""
+    STACK=${STACK:-aiocoap}   # 6. sütun isteğe bağlı (iter 12.3)
     case "$MODE" in dtls) TAG="dtls-cookie-$COOKIE" ;; *) TAG="$MODE" ;; esac
+    case "$STACK" in libcoap) TAG="${TAG}_libcoap" ;; esac
     SID="${ATTACK}_${TAG}_${PROFILE}_${REP}"
     DONE="data/done_${SID}.ok"
     if [ -f "$DONE" ]; then log "ATLANDI (bitmis) $SID"; continue; fi
-    export ATTACK MODE COOKIE PROFILE REP
+    export ATTACK MODE COOKIE PROFILE REP STACK
     ok=0
     for n in 1 2; do
         res=$(attempt "$SID" "$LOGDIR/${SID}.try$n")

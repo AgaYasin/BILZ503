@@ -13,6 +13,7 @@ x-session-env: &session-env
   COOKIE: ${COOKIE:-}
   PROFILE: ${PROFILE:-p1}
   REP: ${REP:-r1}
+  STACK: ${STACK:-aiocoap}
 
 services:
   coap-server:

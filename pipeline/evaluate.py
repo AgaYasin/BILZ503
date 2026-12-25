@@ -77,8 +77,9 @@ ap.add_argument("--window", type=int, default=1, choices=[1])   # iter 12: 1 s'y
 ap.add_argument("--seed", type=int, default=SEED)
 ap.add_argument("--boot", type=int, default=1000)
 ap.add_argument("--perm", type=int, default=N_PERM)
+ap.add_argument("--stack", default="aiocoap", choices=["aiocoap", "libcoap"])   # ana tablolar tek yığın
 args = ap.parse_args()
-OUT = os.path.join(args.out, f"{args.profile}_w{args.window}_s{args.seed}")
+OUT = os.path.join(args.out, f"{args.profile}_w{args.window}_s{args.seed}" + ("" if args.stack == "aiocoap" else f"_{args.stack}"))
 os.makedirs(OUT, exist_ok=True)
 
 print(f"SEED={args.seed} profile={args.profile} window={args.window}s boot={args.boot} perm={args.perm}")
@@ -94,10 +95,16 @@ def load(kind):
                    if rx.match(os.path.basename(f)))
     if not files:
         sys.exit(f"{kind} CSV yok ({args.profile}, w{args.window})")
-    return pd.concat([pd.read_csv(f, dtype={"code": str}) for f in files], ignore_index=True)
+    d = pd.concat([pd.read_csv(f, dtype={"code": str}) for f in files], ignore_index=True)
+    d["stack"] = d["stack"].fillna("aiocoap") if "stack" in d else "aiocoap"   # iter 12.3 öncesi dosyalar aiocoap
+    return d
 
 
-df = load("features")
+# Ana tablolar tek yığından (--stack); çapraz-yığın tablosu iki yığını birlikte kullanır (DF_ALL).
+DF_ALL = load("features")
+DF_ALL["y"] = (DF_ALL["label"] == "attack").astype(int)
+df = DF_ALL[DF_ALL["stack"] == args.stack].copy()
+print(f"yigin={args.stack}; dosyalardaki yiginlar: {DF_ALL.groupby('stack')['session_id'].nunique().to_dict()}")
 df["y"] = (df["label"] == "attack").astype(int)
 FEATS = {g: [c for c in df.columns if c.startswith(p)] for g, p in GROUP_PREFIX.items()}
 REPS = sorted(df["repetition"].unique(), key=lambda r: int(r[1:]))
@@ -259,6 +266,61 @@ save(abl, "ablation", f"H3 bilgi: ayni dugum RF GA ust siniri (esik {H3_UPPER}; 
      abl[(abl["model"] == "rf") & (abl["negative"] == "ayni_dugum")]
      .pivot_table(index=["attack", "mode"], columns="group", values="hi")[["A", "M+B", "A+M+B"]].round(2))
 
+# --- 1b. Çapraz yığın (iter 12.3; N1, H1a, H3, kural 7), aynı düğüm, RF ----------------------
+# Bir yığının oturumlarıyla eğit, öbür yığının görülmemiş REP'inde sına (REP'ler ayrık); yanında
+# sınanan yığının kendi içindeki leave-one-REP-out değeri.
+def cross_stack(a, mo, cols, train_stack, test_stack):
+    d = DF_ALL[(DF_ALL["attack"] == a) & (DF_ALL["mode"] == mo) & (DF_ALL["near_boundary"] == 0)
+               & (DF_ALL["source"] == "A2")]
+    tr_all, te_all = d[d["stack"] == train_stack], d[d["stack"] == test_stack]
+    out = []
+    for r in sorted(te_all["repetition"].unique(), key=lambda x: int(x[1:])):
+        tr, te = tr_all[tr_all["repetition"] != r], te_all[te_all["repetition"] == r]
+        assert not set(tr["repetition"]) & set(te["repetition"]), "capraz yigin: REP hem egitimde hem testte"
+        if tr["y"].nunique() < 2 or te["y"].nunique() < 2:
+            continue
+        m = model("rf", args.seed).fit(tr[cols], tr["y"])
+        out.append(pd.DataFrame({"session_id": te["session_id"].to_numpy(), "y": te["y"].to_numpy(),
+                                 "win": te["window_index"].to_numpy(), "score": m.predict_proba(te[cols])[:, 1]}))
+    pred = pd.concat(out, ignore_index=True) if out else pd.DataFrame(columns=["session_id", "y", "win", "score"])
+    within = te_all
+    wpred = []
+    for r in sorted(within["repetition"].unique(), key=lambda x: int(x[1:])):
+        tr, te = within[within["repetition"] != r], within[within["repetition"] == r]
+        if tr["y"].nunique() < 2 or te["y"].nunique() < 2:
+            continue
+        m = model("rf", args.seed).fit(tr[cols], tr["y"])
+        wpred.append(pd.DataFrame({"session_id": te["session_id"].to_numpy(), "y": te["y"].to_numpy(),
+                                   "win": te["window_index"].to_numpy(), "score": m.predict_proba(te[cols])[:, 1]}))
+    wp = pd.concat(wpred, ignore_index=True) if wpred else pd.DataFrame(columns=["session_id", "y", "win", "score"])
+    return metrics(pred, args.seed), metrics(wp, args.seed)
+
+
+rows = []
+STACKS = sorted(DF_ALL["stack"].unique())
+if set(STACKS) >= {"aiocoap", "libcoap"}:
+    for a in ATTACK_ORDER:
+        for mo in MODES:
+            sub = DF_ALL[(DF_ALL["attack"] == a) & (DF_ALL["mode"] == mo)]
+            if set(sub["stack"]) < {"aiocoap", "libcoap"}:
+                continue
+            for g in ["A", "M+B", "A+M+B"]:
+                cols = feats_of(g)
+                assert_supervised(cols)
+                for trs, tes in (("aiocoap", "libcoap"), ("libcoap", "aiocoap")):
+                    c, w = cross_stack(a, mo, cols, trs, tes)
+                    rows.append(dict(attack=a, mode=mo, group=g, egitim=trs, sinama=tes,
+                                     capraz=c["auroc"], capraz_lo=c["lo"], capraz_hi=c["hi"], capraz_blok=c["blok"],
+                                     yigin_ici=w["auroc"], yigin_ici_lo=w["lo"], yigin_ici_hi=w["hi"],
+                                     n_sess=c["n_sess"]))
+    cx = pd.DataFrame(rows)
+    cx["deger"] = cx.apply(lambda r: f"{r['capraz']:.2f} | {r['yigin_ici']:.2f}" if pd.notna(r["capraz"]) else "-", axis=1)
+    save(cx, "capraz_yigin", "Capraz yigin (ayni dugum, RF, oturum-basi ortalama): capraz | sinanan yiginin kendi ici",
+         cx.pivot_table(index=["attack", "mode", "egitim", "sinama"], columns="group", values="deger",
+                        aggfunc="first")[["A", "M+B", "A+M+B"]])
+else:
+    print(f"Capraz yigin: iki yigin yok ({STACKS}); atlandi\n")
+
 # --- 2. Saf vs denetimli (RQ4, H4), aynı düğüm ------------------------------------------
 COND = [("denetimli", "rep", "A+M+B"), ("yalniz_bolme", "random", "A+M+B"),
         ("yalniz_S", "rep", "A+M+B+S"), ("saf", "random", "A+M+B+S")]
@@ -376,6 +438,7 @@ save(diag, "diag_single_feature", "Teshis: tek oznitelik AUROC ilk 5 + sinif med
 
 # --- 6. Paket düzeyi: eşleme denetimi, gecikme, K/F-kontrolleri ---------------------------
 pk = load("packets")
+pk = pk[pk["stack"] == args.stack]
 pk = pk[pk["handshake"] == 0].sort_values(["session_id", "t_rel"]).reset_index(drop=True)
 pk["src"] = np.where(pk["cls"] == "benign", "benign", "A2")
 req = pk[pk["dir"] == "req"].copy()
@@ -456,18 +519,31 @@ for sid, s in pk.groupby("session_id"):
     rows.append(row)
 save(pd.DataFrame(rows), "kchecks", "K-kontrolleri (oturum basina)")
 
-# F2: Observe'süz yanıt boyutları kip içinde (p3'te tek değer beklenir). DTLS'te Observe
-# görünmez: o kipte en sık değerin payı raporlanır (~%10 Observe yanıtı +1 B beklenir).
+# F2 (iter 12.3 düzeltmesi, iter 10 sapma ii): yanıt kendi İSTEĞİNE eşlenir (aynı kaynaktan
+# kendinden önceki son istek) ve isteğin Observe bayrağına göre süzülür; yanıtın kendi bayrağına
+# değil. DTLS'te Observe görünmez: isteğin bayrağı aynı (sınıf, REP, yığın, kaynak) NoSec oturumunun
+# aynı sıradaki isteğinden alınır (tohumlu istek dizisi üç kipte aynı). Observe'süz isteğe verilen
+# yanıtlar p3'te kip içinde tek boyut olmalı.
+req_ = pk[pk["dir"] == "req"].copy()
+req_["k"] = req_.groupby(["session_id", "src"]).cumcount()
+ref_ = req_[req_["mode"] == "nosec"][["attack", "repetition", "stack", "src", "k", "observe"]].rename(
+    columns={"observe": "obs_ref"})
+req_ = req_.reset_index().merge(ref_, on=["attack", "repetition", "stack", "src", "k"], how="left").set_index("index")
+req_["req_obs"] = np.where(req_["observe"] >= 0, req_["observe"], req_["obs_ref"])
+pk["req_obs"] = np.nan
+pk.loc[req_.index, "req_obs"] = req_["req_obs"]
+pk["req_obs"] = pk.groupby(["session_id", "src"])["req_obs"].ffill()
 rows = []
 for (a, mo), s in pk[pk["dir"] == "resp"].groupby(["attack", "mode"]):
-    s = s[s["observe"] <= 0] if mo != "dtls-cookie-on" else s
+    n_unpaired = int(s["req_obs"].isna().sum())
+    s = s[s["req_obs"] == 0]
     if a == "amplification":
         s = s[s["cls"] != "attack"]                       # /large dolgulanmaz
     vc = s["wire"].value_counts()
-    rows.append(dict(attack=a, mode=mo, n=len(s), n_distinct=len(vc),
+    rows.append(dict(attack=a, mode=mo, n=len(s), n_eslesmeyen=n_unpaired, n_distinct=len(vc),
                      top=" ".join(f"{k}:{v}" for k, v in vc.head(4).items()),
                      top_share=round(vc.iloc[0] / len(s), 3) if len(s) else np.nan))
-save(pd.DataFrame(rows), "fcheck_response_sizes", "F2: Observe'suz yanit boyutlari (kip ici dagilim)")
+save(pd.DataFrame(rows), "fcheck_response_sizes", "F2: Observe'suz ISTEGE verilen yanit boyutlari (istek-yanit eslesmeli, kip ici)")
 
 # F3: aynı REP'te benign istemcinin istek boyutu dizisi üç kipte aynı mı (fark sabit mi)?
 rows = []

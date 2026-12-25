@@ -174,6 +174,7 @@ def is_dtls_handshake(rec):
 # --- pcap -> paketler ------------------------------------------------------------
 pkts = []
 n_out = 0
+n_alert = 0
 last_req_s = {}
 with PcapReader(env("PCAP_FILE")) as reader:
     for pkt in reader:
@@ -192,6 +193,9 @@ with PcapReader(env("PCAP_FILE")) as reader:
         payload = bytes(udp.payload)
         vis, cnt = parse_coap(payload)
         rec = dtls_record(payload)
+        if rec is not None and rec[0] == 21:   # DTLS alert (ör. libcoap close_notify): özniteliğe girmez
+            n_alert += 1
+            continue
         is_a2 = mac in A2_MACS
         # İstek: gönderildiği blok. Yanıt: aynı akıştaki son A2 isteğinin etiketi (yoksa kendi bloğu).
         if is_a2 and fwd:
@@ -204,14 +208,16 @@ with PcapReader(env("PCAP_FILE")) as reader:
                      "vis": vis, "cnt": cnt, "rec": rec, "is_a2": is_a2,
                      "in_attack": in_attack, "ipid": int(ip.id), "sport": client[1]})
 
-print(f"{SESSION_ID}: {len(pkts)} paket oturum icinde, {n_out} izgara disinda; pencere={WINDOW:g}s")
+STACK = sess.get("stack", "aiocoap")
+print(f"{SESSION_ID}: {len(pkts)} paket oturum icinde, {n_out} izgara disinda, {n_alert} DTLS alert disarida; "
+      f"pencere={WINDOW:g}s yigin={STACK}")
 
 # --- Paket düzeyi denetim CSV'si (öznitelik DEĞİL) ---------------------------------
 prow = []
 for p in pkts:
     cls = "attack" if p["in_attack"] else ("a2b" if p["is_a2"] else "benign")
     v = p["vis"]
-    prow.append({"session_id": SESSION_ID, "attack": sess["attack"], "mode": sess["mode_tag"],
+    prow.append({"session_id": SESSION_ID, "attack": sess["attack"], "mode": sess["mode_tag"], "stack": STACK,
                  "profile": sess["profile"], "repetition": sess["repetition"],
                  "t_rel": round(p["ts"] - T0, 6), "block": int((p["ts"] - T0) // BS), "cls": cls,
                  "dir": "req" if p["fwd"] else "resp", "wire": p["size"],
@@ -296,7 +302,7 @@ for (_client, win), ps in sorted(buckets.items(), key=lambda kv: kv[0][1]):
     ws, we = T0 + win * WINDOW, T0 + (win + 1) * WINDOW
     # Bir etiket sınırının iki yanındaki A2 penceresi: etiket belirsiz -> evaluate dışlar
     near = is_a2 and any(ws < b + WINDOW and we > b - WINDOW for b in BOUNDARIES)
-    r = {"session_id": SESSION_ID, "attack": sess["attack"], "mode": sess["mode_tag"],
+    r = {"session_id": SESSION_ID, "attack": sess["attack"], "mode": sess["mode_tag"], "stack": STACK,
          "profile": sess["profile"], "repetition": sess["repetition"],
          "granularity": f"window_{WINDOW:g}s", "window_index": win,
          "source": "A2" if is_a2 else "benign", "near_boundary": int(near)}

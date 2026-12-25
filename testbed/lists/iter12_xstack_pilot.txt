@@ -1,0 +1,25 @@
+# iter 12.3 capraz-yigin pilotu: {fuzzing, reject} x 3 kip x {aiocoap, libcoap} x p2 x r1-r2 = 24
+fuzzing nosec - p2 r1 aiocoap
+fuzzing oscore - p2 r1 aiocoap
+fuzzing dtls on p2 r1 aiocoap
+reject nosec - p2 r1 aiocoap
+reject oscore - p2 r1 aiocoap
+reject dtls on p2 r1 aiocoap
+fuzzing nosec - p2 r1 libcoap
+fuzzing oscore - p2 r1 libcoap
+fuzzing dtls on p2 r1 libcoap
+reject nosec - p2 r1 libcoap
+reject oscore - p2 r1 libcoap
+reject dtls on p2 r1 libcoap
+fuzzing nosec - p2 r2 aiocoap
+fuzzing oscore - p2 r2 aiocoap
+fuzzing dtls on p2 r2 aiocoap
+reject nosec - p2 r2 aiocoap
+reject oscore - p2 r2 aiocoap
+reject dtls on p2 r2 aiocoap
+fuzzing nosec - p2 r2 libcoap
+fuzzing oscore - p2 r2 libcoap
+fuzzing dtls on p2 r2 libcoap
+reject nosec - p2 r2 libcoap
+reject oscore - p2 r2 libcoap
+reject dtls on p2 r2 libcoap

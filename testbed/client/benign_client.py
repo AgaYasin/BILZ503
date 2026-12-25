@@ -1,5 +1,7 @@
-"""Benign IoT istemcisi: MODE=nosec ise coap://, MODE=dtls ise coaps:// + PSK."""
+"""Benign IoT istemcisi: MODE=nosec ise coap://, MODE=dtls ise coaps:// + PSK.
+STACK=libcoap ise aynı çizelgeyi libcoap istemcisi oynatır (libcoap_node.py)."""
 import asyncio
+import os
 
 from coap_common import MODE, benign_loop, make_context, seed_rng, uri, wait_for_session, warmup
 
@@ -15,4 +17,8 @@ async def main():
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    if os.environ.get("STACK") == "libcoap":
+        import libcoap_node
+        asyncio.run(libcoap_node.main("benign"))
+    else:
+        asyncio.run(main())

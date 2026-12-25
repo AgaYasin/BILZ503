@@ -51,6 +51,7 @@ cat > "$SESSION_FILE.tmp" <<JSON
   "cookie": $COOKIE_JSON,
   "mode_tag": "$MODE_TAG",
   "profile": "$PROFILE",
+  "stack": "$STACK",
   "repetition": "$REP",
   "server_port": $SERVER_PORT,
   "window_s": $WINDOW_S,

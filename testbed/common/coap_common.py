@@ -361,6 +361,28 @@ async def a2_flood_schedule(ctx, start, pat, bs, flood_factory, attack_class):
     await benign_loop(ctx, tag="[A2 sonra] ")             # oturum dışı; capture bitirir
 
 
+def write_labels(sess, attack_class):
+    """Etiket dosyası (oturum başında): S koşusu başına bir kayıt (planlanan aralık). aiocoap ve
+    libcoap A2'si ORTAK kullanır."""
+    pat, bs = block_pattern(sess)
+    start = float(sess["start_ts"])
+    mac = my_mac()
+    rec = [{
+        "session_id": env("SESSION_ID"), "mode": env("MODE_TAG"),
+        "profile": env("PROFILE"), "repetition": env("REP"), "stack": env("STACK"),
+        "threat_model": "A2", "attacker_mac": mac,
+        "attack_class": attack_class, "intensity": {"amplification": "high", "sham": "none"}.get(attack_class, "low"),
+        "session_start_ts": sess["start_ts"], "block_s": bs, "block_pattern": pat,
+        "start_ts": a, "end_ts": b,
+    } for c, a, b in block_runs(start, pat, bs) if c == "S"]
+    out = pathlib.Path(env("LABELS_FILE"))
+    tmp = out.with_suffix(".tmp")
+    tmp.write_text(json.dumps(rec, indent=2))
+    tmp.replace(out)
+    print(f"A2 bloklu cizelge: mac={mac} desen={pat} ({attack_class}, {env('STACK')}); etiket yazildi: "
+          f"{out.name} ({len(rec)} S araligi)", flush=True)
+
+
 async def run_a2(attack_class, s_options=None, flood_factory=None):
     """A2 iskeleti (iter 12, bloklu çizelge). Etiket dosyası oturum başında, S koşusu başına
     bir kayıtla yazılır (planlanan aralık; pencere etiketi isteğin gönderildiği bloktan,
@@ -374,22 +396,7 @@ async def run_a2(attack_class, s_options=None, flood_factory=None):
     sess = await wait_for_session()
     pat, bs = block_pattern(sess)
     start = float(sess["start_ts"])
-    mac = my_mac()
-
-    rec = [{
-        "session_id": env("SESSION_ID"), "mode": env("MODE_TAG"),
-        "profile": env("PROFILE"), "repetition": env("REP"),
-        "threat_model": "A2", "attacker_mac": mac,
-        "attack_class": attack_class, "intensity": {"amplification": "high", "sham": "none"}.get(attack_class, "low"),
-        "session_start_ts": sess["start_ts"], "block_s": bs, "block_pattern": pat,
-        "start_ts": a, "end_ts": b,
-    } for c, a, b in block_runs(start, pat, bs) if c == "S"]
-    out = pathlib.Path(env("LABELS_FILE"))
-    tmp = out.with_suffix(".tmp")
-    tmp.write_text(json.dumps(rec, indent=2))
-    tmp.replace(out)
-    print(f"A2 bloklu cizelge: mac={mac} desen={pat} ({attack_class}); etiket yazildi: {out.name} "
-          f"({len(rec)} S araligi)", flush=True)
+    write_labels(sess, attack_class)
 
     if flood_factory is not None:
         await a2_flood_schedule(ctx, start, pat, bs, flood_factory, attack_class)

@@ -28,6 +28,7 @@ MODE=${MODE:-}
 COOKIE=${COOKIE:-}
 PROFILE=${PROFILE:-}
 REP=${REP:-}
+STACK=${STACK:-aiocoap}
 
 case "$ATTACK" in
     amplification|fuzzing|reject|observe|sham) ;;
@@ -56,6 +57,15 @@ esac
 case "$PROFILE" in
     p1|p2|p3) ;;
     *) die "PROFILE p1|p2|p3 olmali (verilen: '$PROFILE')" ;;
+esac
+# STACK (iter 12.3, çapraz yığın): benign VE A2 aynı istemci yığınını kullanır; sunucu aynı.
+# libcoap yalnız fuzzing ve reject için (charter: çapraz-yığın sınıf 2, 3).
+case "$STACK" in
+    aiocoap) STACK_TAG="" ;;
+    libcoap)
+        case "$ATTACK" in fuzzing|reject) ;; *) die "STACK=libcoap yalniz fuzzing|reject (verilen: '$ATTACK')" ;; esac
+        STACK_TAG="_libcoap" ;;
+    *) die "STACK aiocoap|libcoap olmali (verilen: '$STACK')" ;;
 esac
 case "$REP" in
     r[1-9]|r[1-3][0-9]|r40) ;;
@@ -90,7 +100,7 @@ CLIENT_SEED_BENIGN=$(printf '%s' "$ATTACK|$PROFILE|$REP|benign" | sha256sum | cu
 CLIENT_SEED_A2=$(printf '%s' "$ATTACK|$PROFILE|$REP|a2" | sha256sum | cut -c1-16)
 
 # --- Türetilenler: SESSION_ID ve dosya adları yalnızca burada oluşur ----------
-SESSION_ID="${ATTACK}_${MODE_TAG}_${PROFILE}_${REP}"
+SESSION_ID="${ATTACK}_${MODE_TAG}${STACK_TAG}_${PROFILE}_${REP}"   # yığın yalnız libcoap'ta
 PCAP_FILE="/data/pcap_${SESSION_ID}.pcap"
 LABELS_FILE="/data/labels_${SESSION_ID}.json"
 SESSION_FILE="/data/session_${SESSION_ID}.json"
@@ -98,7 +108,7 @@ FEATURES_FILE="/data/features_${SESSION_ID}.csv"
 
 export CLIENT_SEED_BENIGN CLIENT_SEED_A2
 export SESSION_DURATION_S ATTACK_DURATION_S WINDOW_S BLOCK_S BLOCK_PATTERN \
-       ATTACK MODE COOKIE PROFILE REP MODE_TAG SERVER_PORT COAP_SCHEME \
+       ATTACK MODE COOKIE PROFILE REP STACK MODE_TAG SERVER_PORT COAP_SCHEME \
        SESSION_ID PCAP_FILE LABELS_FILE SESSION_FILE FEATURES_FILE
 
 [ $# -gt 0 ] || die "calistirilacak komut verilmedi"

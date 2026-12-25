@@ -1,0 +1,13 @@
+# iter 12.3 kucuk deneme: libcoap ve aiocoap x {fuzzing, reject} x 3 kip, p2 r1
+fuzzing nosec - p2 r1 libcoap
+fuzzing oscore - p2 r1 libcoap
+fuzzing dtls on p2 r1 libcoap
+reject nosec - p2 r1 libcoap
+reject oscore - p2 r1 libcoap
+reject dtls on p2 r1 libcoap
+fuzzing nosec - p2 r1 aiocoap
+fuzzing oscore - p2 r1 aiocoap
+fuzzing dtls on p2 r1 aiocoap
+reject nosec - p2 r1 aiocoap
+reject oscore - p2 r1 aiocoap
+reject dtls on p2 r1 aiocoap
