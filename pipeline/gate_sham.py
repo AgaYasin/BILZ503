@@ -60,6 +60,7 @@ for m in MODES:
             sc = mdl.predict_proba(te[cols])[:, 1]
             per[r] = roc_auc_score(te["y"], sc)
             b = te.assign(score=sc, blk=te["window_index"] // 10).groupby("blk").agg(y=("y", "mean"), score=("score", "mean"))
+            b["score"] = b["score"].round(9)   # eşit skorların ortalaması son bitte farklılaşmasın (sahte sıralama)
             assert b["y"].isin([0, 1]).all(), "blok icinde karisik etiket"
             if b["y"].nunique() == 2:
                 blk_per[r] = roc_auc_score(b["y"], b["score"])

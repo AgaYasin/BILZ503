@@ -162,6 +162,7 @@ def block_auroc(pred):
         return np.nan
     b = pred.assign(blk=pred["win"] // BLOCK_S).groupby(["session_id", "blk"]).agg(
         y=("y", "mean"), score=("score", "mean")).reset_index()
+    b["score"] = b["score"].round(9)   # eşit skorların ortalaması son bitte farklılaşmasın (sahte sıralama)
     assert b["y"].isin([0, 1]).all(), "blok icinde karisik etiket"
     v = [roc_auc_score(g["y"], g["score"]) for _, g in b.groupby("session_id") if g["y"].nunique() == 2]
     return float(np.mean(v)) if v else np.nan

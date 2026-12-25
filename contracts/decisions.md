@@ -301,3 +301,33 @@ Gerekçe: Kapı 1'de etiket zamanla ilişkiliydi. Gecikme oturum boyunca düşü
  - F3: benign istemci DTLS - NoSec 29 B sabit, OSCORE - NoSec 15 B (Observe'de 16). A2 dizisi de kipler arasında sabit farkla aynı. İstisna fuzzing A2 DTLS - NoSec: 94 isteğin hepsinde 30 B; sabit, dizi aynı, açıklanmadı.
  - Sham r1'in benign ve A2 istek boyutu dizisi iter 11'deki aynı REP ile bayt bayt aynı (98/98, NoSec ve OSCORE). Tek akış eski A2 çekim dizisini koruyor.
  Küçük deneme TUTTU.
+
+Karar 12.2: Kapı 2, sham p2 r1–r20 × 3 kip, bloklu çizelge + ısınma (feat/block-schedule). Kural 8, kural 6; H3, H1a, H1b'nin şifreli hücreleri, RQ1. Pilot, bulgu değil.
+Ölçüt (spec'te sabit, değiştirilmedi): aynı düğüm, RF, A ve A+M+B için üç kipin her birinde oturum ortalaması AUROC 0,44–0,56. Aralık kapı 1 ile aynı. Oturum 20: 10 oturumda bir hücre şans eseri ~%8 dışarı düşüyordu.
+Koşu:
+ - 60 oturum, commit 1d3f272b6cec.
+ - İmajlar: coap-server=5b374f8fe159, capture=1484b024475d, iot-node=dcf6c4c1d225, pipeline=5a9d4894a947. Pipeline imajı koşudan önce kuruldu, koşu boyunca değişmedi.
+ - Koşudan önce küçük denemenin dosyaları, logları ve done işaretleri data/archive_trial12'ye taşındı; listede ATLANDI yok.
+ - 60/60 ilk denemede bitti, düşen paket 0, satır 167–182; oturum başına 137–139 s, 60 oturum 2 sa 19 dk.
+Kapı tablosu (ortalama [%95 GA] | blok düzeyi; A / M+B / A+M+B):
+  nosec  0,504 [0,469–0,541] | 0,473   0,496 [0,484–0,509] | 0,462   0,514 [0,482–0,548] | 0,499
+  oscore 0,497 [0,476–0,514] | 0,475   0,510 [0,497–0,524] | 0,540   0,504 [0,481–0,524] | 0,491
+  dtls   0,490 [0,464–0,515] | 0,490   0,500 [0,500–0,500] | 0,500   0,488 [0,462–0,511] | 0,474
+Oturum başına AUROC (pencere, r1..r20):
+  nosec  A      0,637 0,525 0,420 0,556 0,600 0,442 0,471 0,598 0,541 0,490 0,534 0,459 0,496 0,689 0,474 0,502 0,401 0,336 0,521 0,392
+  nosec  A+M+B  0,586 0,501 0,447 0,536 0,638 0,462 0,446 0,598 0,550 0,498 0,525 0,481 0,551 0,689 0,518 0,517 0,424 0,356 0,546 0,398
+  oscore A      0,550 0,488 0,469 0,510 0,551 0,479 0,492 0,558 0,422 0,543 0,402 0,467 0,540 0,506 0,545 0,481 0,477 0,434 0,510 0,504
+  oscore A+M+B  0,624 0,462 0,502 0,494 0,541 0,477 0,478 0,541 0,445 0,514 0,398 0,495 0,557 0,510 0,587 0,492 0,490 0,438 0,513 0,512
+  dtls   A      0,432 0,410 0,474 0,549 0,524 0,511 0,482 0,577 0,384 0,521 0,475 0,464 0,524 0,403 0,537 0,565 0,553 0,450 0,405 0,559
+  dtls   A+M+B  0,424 0,384 0,507 0,560 0,505 0,509 0,523 0,563 0,400 0,524 0,460 0,484 0,506 0,405 0,531 0,552 0,524 0,411 0,423 0,560
+  Blok düzeyi ve M+B oturum değerleri data/results/i12_gate/gate_sessions.tsv'de (commit edilmez).
+KAPI 2 GEÇTİ: 6/6 hücre aralıkta. 12.3'e geçildi.
+Teşhis (diag_warmup.py, aynı 60 oturum):
+ - Tek öznitelik: A_iat_mean ve A_duration NoSec 0,505, OSCORE 0,507, DTLS 0,502 (kapı 1'de 0,42/0,37/0,44). En uzak öznitelikler boyut öznitelikleri, 0,52–0,54.
+ - Gecikme seyri (medyan ms, A2, 0-20 ... 100-120 s): NoSec 0,37 → 0,33; OSCORE 0,64 → 0,50; DTLS 0,61 → 0,57. Benign aynı. Kayma sürüyor.
+ - A grubu RF (olduğu gibi / gecikme çıkarılmış / ilk 30 s çıkarılmış): NoSec 0,51/0,53/0,51; OSCORE 0,49/0,51/0,48; DTLS 0,49/0,51/0,47.
+ - "İlk yarı" tahmini, A (A+M+B): NoSec 0,57 (0,58), OSCORE 0,60 (0,63), DTLS 0,55 (0,55). Zaman hâlâ tahmin edilebiliyor ama etiketle ilişkisi kalmadı.
+SAPMA: Blok düzeyi ölçümünde bir hata kapı sonucu görüldükten sonra düzeltildi.
+ - Eşit skorların (ör. DTLS M+B, sabit öznitelik) blok ortalaması, ortalamaya giren pencere sayısına göre son bitte farklılaşıyordu. Bu sahte sıralama üretiyordu: DTLS M+B pencere 0,500, blok 0,25–0,75.
+ - Blok ortalaması 9 haneye yuvarlandı (evaluate.py, gate_sham.py) ve kapı yeniden hesaplandı. Pencere düzeyi değerler ve kapı kararı değişmedi; blok değerleri en çok 0,012 kaydı.
+ - Blok ölçümü yalnız rapor, kapıya girmez.
