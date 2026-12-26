@@ -16,6 +16,8 @@ data/
 *.pcap
 *.pcapng
 *.cap
+# Dondurulan docker imajlarının arşivi (docker save, iter 14.5)
+testbed/image_archive/
 
 # ---------------------------------------------------------------------
 # 2. Anahtar, sertifika ve parolalar

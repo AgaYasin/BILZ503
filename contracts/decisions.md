@@ -543,3 +543,17 @@ Hesap tek yerde: model, bölme, metrik ve bootstrap evaluate.py'den evalcore.py'
 evaluate.py'ye --list eklendi (yalnız listedeki oturumlar); pilot ve r101+ birlikte bulunur ve --list verilmezse durur (kural 5).
 Testler (pipeline/test_confirm.py, 12 test, hepsi geçti): sentetik pencere skorlarıyla her kuralın verebildiği bütün sonuçlar (H3: üç sonuç; öbürleri: SAĞLANDI ve KARARSIZ, ters yönde bile ÇÜRÜTÜLDÜ vermiyor), sınır eşitlikleri, eksik hücre, REP eşlemesi, girdi seçimi.
 Pilot veriyle çalıştırıldı (117 oturum, ~10 s); yalnız çalıştığını gösterir, hüküm yazılmadı.
+
+Karar 14.4: Koşucu denemesi (feat/confirmatory-prep; commit bf23710). Bütün hipotezler (veri bütünlüğü). Matris dışı REP'ler (r90-r93); veri data/archive_i14_deneme'de, hiçbir analize girmez.
+ - İki normal oturum (sham nosec r90, fuzzing oscore r90) ilk denemede bitti; satır 175 ve 178, düşen paket 0.
+ - reject dtls r91 bilerek bırakıldı (yakalama kapsayıcısı dışarıdan öldürüldü, compose rc=137): 3 denemenin üçü de ayrı klasörde, pcap'leri farklı, nedenleri kayıtta. Aralarda koşucu iki kez kesildi (zorla öldürme; SIGINT): ikisi de "kesinti" olarak saklandı, deneme sayılmadı; sayaç yeniden başlatmalarda 1 -> 2 -> 3 sürdü. Üçüncüden sonra VAZGECILDI, sonraki başlatmada atlandı.
+ - STOP: sham oscore r92 bitince durdu, dosyayı sildi; aynı komut observe nosec r93'ten sürdü.
+ - İkinci koşucu başlatılamadı.
+ - Ön denetim (ayrı klonda): doğru dosyayla geçti; yanlış imaj özeti, yanlış liste özeti, kirli ağaç, dondurmadan sonra kod commit'i ve testbed/common altında izlenmeyen dosya durumlarında kaldı. Yanlış imaj özetiyle gerçek koş komutu da oturum başlatmadan durdu.
+ - Sınır: SIGINT Git Bash'te taklit edildi; bu durumda docker compose o anki oturumu bitirdikten sonra koşucu durdu (~2 dk). Gerçek pencerede Ctrl-C denenmedi. Önerilen durdurma yolu data/STOP.
+
+Karar 14.5: Dondurma dosyası ve imaj arşivi (feat/confirmatory-prep). Bütün hipotezler. contracts/freeze_draft.md: TASLAK, onaylanmadı; bekleyen tek karar hoca onayı.
+ - coap-server 867c317f9908, capture 89868a8ad22b, iot-node 98c2fb248a43: kapı 3'teki imajlar, DEĞİŞMEDİ. pipeline 326be7d2c9a0: yeni (evalcore.py, confirm.py, test_confirm.py, evaluate.py); extract_features.py aynı.
+ - Dört imaj docker save ile testbed/image_archive/ altında (depoda değil). Arşivdeki imaj özetleri çalışan imajlarla aynı, bütün parçaların SHA-256'sı tutuyor. docker load ile geri yükleme denenmedi.
+ - Koşu sürerken yalnız dondurma dosyası commit edilebilir; başka bir commit, sürdürmede ön denetimi durdurur.
+SAPMALAR (iter 14): (i) session.sh'ın REP doğrulama satırı genişletildi; yoksa r90+ ve r101+ hiç koşmuyordu. Trafiğe etkisi yok (Karar 14.1). (ii) evaluate.py'nin hesap işlevleri evalcore.py'ye taşındı (Karar 14.3). (iii) Spec dışı ekler: tek koşucu kilidi, Docker durunca durma, oturum öncesi imaj/kod denetimi, evaluate.py --list ve pilot/doğrulayıcı karışma koruması, --durum ve --denetle. (iv) testbed/kontrol.py izlenmeyen dosya olarak kaldığı için "kirli" sayılmıyor (Karar 14.2).
