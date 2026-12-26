@@ -417,3 +417,65 @@ c) Gözlemci uzaklığı, A, 10 yineleme (sd 0 / 0,1 / 0,5 / 1 / 5 ms):
   sd=0 bütün oturumlarda öznitelik CSV'sini yeniden üretiyor (betikte assert).
 Okuma (teşhis): fuzzing'in şifreli kiplerdeki A değeri süre özniteliklerinden geliyor. Reject'in A değeri boyuttan geliyor ve gözlemci gürültüsünden etkilenmiyor.
 SAPMA: (i) "kirp" yorumunda yanıtların yarısı gürültü almadığı için sinyalin sönüşü olduğundan az görünür; "net" bu yüzden eklendi. (ii) evaluate.py süreç düzeyinde paralelleştirildi (>10 dk -> 2,6 dk); iter 12 verisinde 12 tablonun 12'si eski çıktıyla bayt bayt aynı.
+
+Karar 13.2: Simetrik ısınma (feat/response-time). H3, H1a, H1b, RQ1, RQ3; kural 6 (kestirme testi), kural 7 (iki yığında aynı); charter v0.12 "Isınma [D]", açık görev 1. PİLOT, BULGU DEĞİL.
+Uygulama:
+ - Düğüm başına 4 x 1000 istek: normal, fuzzing (üç varyant sırayla), reject (option 71), Observe=0. Karışık sırada, beklemesiz, hepsi Uri-Query dolgulu.
+ - Plan (sıra, boyut) sabit tohumlu AYRI bir üreteçten (SHA-256("ISINMA")): iki düğümde, bütün sınıf, kip, profil, REP ve yığınlarda aynı. Uygulama RNG'sinden çekim yok; F3 korunuyor.
+ - Saldırı option'ları coap_common.py'ye taşındı; A2 ve ısınma aynı işlevi kullanıyor. libcoap istemcisi aynı planı dosyadan okuyor; beklenen kod (2.05 / reject'te 4.02) gelmezse oturum başlamaz.
+ - Kapsam dışı bırakılan yol: hacimsel saldırının /large kaynağı ısınmada yok (spec dört tür sayıyor; H2 pozitif kontrol).
+ - Isınmanın Observe kayıtları sunucuda kalıyor (oturum başında 2000). Kaldırma (Observe=1) GEREKMEDİ: oturumda istenmemiş bildirim 0, 2.05 alan Observe isteklerinin yanıtı option'ı taşıyor (reject'te 4.02 alanlar taşımaz, beklenen).
+Denetim (küçük deneme 12, ana koşu 45, kapı 60, prova 36 oturum; hepsi ilk denemede, düşen paket 0):
+ - 141/141 oturumda ısınma 4000/4000, son ısınma paketi t = -0,15 s ya da daha erken; istek = yanıt; oturum içi el sıkışma 0; OSCORE düz istek 0; blok etiketi hatası 0; near_boundary beklenenle aynı.
+ - İstek dizisi iter 12'nin aynı REP'iyle aynı. Tek fark aiocoap token sayacının 3 bayta geçmesi (+1 B; iter 12.3'te kayıtlı). Uzun ısınma geçişi çoğunlukla ısınmaya taşıyor: düğümün bütün oturumu +1 B oluyor.
+ - OSCORE'da Observe yanıtının Partial IV'si iter 12'de 1 B idi, şimdi hep 2 B (sunucu sayacı ısınmada 255'i geçiyor).
+Koşu:
+ - Bütün oturumlar commit 6531207a5c4c; imajlar coap-server=867c317f9908, capture=89868a8ad22b, iot-node=98c2fb248a43, pipeline=c257d70d7a24.
+ - Ana koşunun 45 oturumundan 7'si küçük denemeden (aynı commit, aynı imaj özetleri): fuzzing_dtls-cookie-on_p2_r1; reject_{nosec,oscore,dtls-cookie-on}_p2_r1; observe_{nosec,oscore,dtls-cookie-on}_p2_r1.
+ - Spec'te beklenen 9 idi. fuzzing nosec r1 ve fuzzing oscore r1 yeniden koşuldu: küçük deneme sırasında başka bir betik ~5 dk bir çekirdeği meşgul etmişti, gecikme ölçümü etkilenmiş olabilirdi. Karar sonuçlara bakılmadan verildi.
+S - B gecikme farkı, eski ve yeni ısınma, AYNI REP'ler (ms, oturum medyanı; fuzzing ve reject r1–r2, observe yalnız r1):
+  fuzzing nosec 0,121 -> 0,010   oscore 0,128 -> 0,019   dtls 0,138 -> 0,019
+  reject  nosec 0,107 -> 0,011   oscore 0,117 -> 0,014   dtls 0,131 -> 0,037
+  observe nosec 0,265 -> 0,081   oscore 0,179 -> 0,087   dtls 0,288 -> 0,080
+  Fuzzing ve reject'te fark KÜÇÜLDÜ, observe'da küçüldü ama SÜRÜYOR.
+  B isteklerinin gecikmesi de düştü (ör. nosec 0,35 -> 0,25 ms): ısınma hem simetrik hem iki kat uzun. Düşüşün ne kadarının simetriden, ne kadarının uzunluktan geldiği bu veriyle ayrılamaz.
+b) Yeni veri, r1–r5 (medyan [en az..en çok] | üçte birler 1, 2, 3):
+  fuzzing nosec 0,015 [-0,001..0,018] | 0,037 0,003 0,013   oscore 0,020 [-0,020..0,054] | 0,007 0,011 0,003   dtls 0,023 [0,002..0,056] | 0,014 0,035 0,029
+  reject  nosec 0,013 [0,009..0,022] | 0,011 0,021 0,011   oscore 0,019 [0,007..0,029] | 0,014 0,028 0,013   dtls 0,032 [0,017..0,042] | 0,043 0,037 0,011
+  observe nosec 0,089 [0,081..0,112] | 0,089 0,094 0,094   oscore 0,091 [0,075..0,104] | 0,092 0,108 0,091   dtls 0,104 [0,080..0,123] | 0,115 0,099 0,091
+  Kalan fark: reject'te 15/15, fuzzing'de 12/15, observe'da 15/15 oturumda pozitif. Observe'da oturum boyunca küçülmüyor.
+  Yeniden kullanılan 7 | yeni 38 oturum (medyan): fuzzing nosec - | 0,015; oscore - | 0,020; dtls 0,002 | 0,029. reject nosec 0,009 | 0,017; oscore 0,019 | 0,015; dtls 0,032 | 0,030. observe nosec 0,081 | 0,092; oscore 0,087 | 0,097; dtls 0,080 | 0,111.
+a) RF, aynı düğüm, oturum ortalaması AUROC, r1–r5 (A_boyut / A_zaman / A / M+B / A_boyut+M+B / A+M+B):
+  fuzzing nosec  0,53 / 0,60 / 0,58 / 1,00 / 1,00 / 1,00
+  fuzzing oscore 0,52 / 0,53 / 0,58 / 0,54 / 0,49 / 0,59
+  fuzzing dtls   0,45 / 0,51 / 0,45 / 0,50 / 0,44 / 0,45
+  reject  nosec  0,95 / 0,52 / 0,95 / 1,00 / 1,00 / 1,00
+  reject  oscore 0,96 / 0,48 / 0,95 / 0,58 / 0,97 / 0,97
+  reject  dtls   0,98 / 0,56 / 0,97 / 0,50 / 0,97 / 0,97
+  observe nosec  0,51 / 0,84 / 0,84 / 0,96 / 0,95 / 0,95
+  observe oscore 0,59 / 0,72 / 0,80 / 0,95 / 0,95 / 0,95
+  observe dtls   0,48 / 0,67 / 0,65 / 0,50 / 0,48 / 0,65
+  Aynı REP'lerde (r1–r2) eski -> yeni, fuzzing A: nosec 0,81 -> 0,61, oscore 0,70 -> 0,57, dtls 0,73 -> 0,43. A_zaman: 0,87 -> 0,60, 0,69 -> 0,56, 0,72 -> 0,52.
+c) Gözlemci uzaklığı, A, sd 0 / 0,1 / 0,5 / 1 / 5 ms, "kirp" (spec):
+  fuzzing nosec 0,58 0,55 0,54 0,53 0,54   oscore 0,58 0,55 0,52 0,55 0,53   dtls 0,45 0,46 0,45 0,46 0,45
+  reject  nosec 0,95 0,95 0,94 0,95 0,95   oscore 0,95 0,96 0,96 0,96 0,95   dtls 0,97 0,98 0,97 0,97 0,97
+  observe nosec 0,84 0,74 0,66 0,69 0,69   oscore 0,81 0,74 0,68 0,69 0,69   dtls 0,65 0,63 0,55 0,55 0,57
+  "net" (ek): fuzzing nosec 0,58 0,52 0,52 0,51 0,52; oscore 0,58 0,54 0,50 0,52 0,51; dtls 0,45 0,45 0,45 0,45 0,44. reject 0,94–0,98, değişmiyor. observe nosec 0,84 0,61 0,50 0,49 0,50; oscore 0,81 0,66 0,57 0,57 0,58; dtls 0,65 0,60 0,49 0,48 0,48.
+Okuma (teşhis, hüküm değil): 0,1 ms'lik farkın büyük bölümü ısınmaya bağlıydı. Observe=0'ın farkı ısınmayla kaybolmuyor (iter 10a'daki "ilişki kurma" açıklamasıyla uyumlu, kanıt değil) ve DTLS'te sınıf 4'ün "gizli" öngörüsünü (H1b) A üzerinden ilgilendiriyor.
+
+Karar 13.3: Kapı 3, sham p2 r1–r20 × 3 kip, simetrik ısınma (feat/response-time). Kural 8, kural 6; H3, H1a, H1b'nin şifreli hücreleri, RQ1. Pilot, bulgu değil.
+Ölçüt kapı 2 ile AYNI: aynı düğüm, RF, A ve A+M+B, üç kipte oturum ortalaması 0,44–0,56.
+Koşu: 60 oturum baştan koşuldu (küçük denemenin 3 sham oturumu data/archive_i13_trial_sham'e taşındı). Commit ve imajlar 13.2 ile aynı. 60/60 ilk denemede, düşen paket 0, 2 sa 21 dk. Zincir betiği testbed/chain_iter13.sh; koşu sırasında analiz yok.
+Kapı tablosu (ortalama [%95 GA] | blok düzeyi; A / M+B / A+M+B):
+  nosec  0,490 [0,463–0,518] | 0,464   0,479 [0,469–0,489] | 0,410   0,480 [0,450–0,509] | 0,455
+  oscore 0,525 [0,498–0,554] | 0,555   0,481 [0,468–0,493] | 0,444   0,525 [0,497–0,552] | 0,556
+  dtls   0,526 [0,503–0,547] | 0,567   0,500 [0,500–0,500] | 0,500   0,522 [0,499–0,545] | 0,567
+Oturum başına AUROC (pencere, r1..r20):
+  nosec  A      0,385 0,439 0,468 0,630 0,458 0,558 0,514 0,400 0,397 0,460 0,499 0,428 0,510 0,571 0,577 0,505 0,561 0,515 0,458 0,476
+  nosec  A+M+B  0,385 0,434 0,472 0,642 0,467 0,555 0,511 0,364 0,382 0,457 0,533 0,406 0,476 0,525 0,543 0,537 0,512 0,507 0,448 0,451
+  oscore A      0,680 0,413 0,464 0,533 0,600 0,537 0,547 0,486 0,562 0,468 0,618 0,490 0,531 0,463 0,495 0,501 0,558 0,467 0,624 0,461
+  oscore A+M+B  0,630 0,432 0,456 0,540 0,598 0,573 0,589 0,533 0,567 0,423 0,605 0,532 0,522 0,428 0,506 0,466 0,532 0,468 0,612 0,479
+  dtls   A      0,558 0,587 0,558 0,540 0,497 0,471 0,458 0,548 0,496 0,609 0,629 0,532 0,484 0,486 0,437 0,555 0,529 0,470 0,559 0,510
+  dtls   A+M+B  0,552 0,591 0,537 0,536 0,472 0,494 0,485 0,566 0,501 0,593 0,637 0,538 0,485 0,486 0,413 0,538 0,497 0,453 0,559 0,511
+KAPI 3 GEÇTİ: 6/6 hücre aralıkta. 13.4'e geçildi.
+NOT: DTLS A'nın GA alt sınırı 0,503, yani GA 0,5'i içermiyor. Ölçüt ortalama üzerinden tanımlı olduğu için kapıyı etkilemiyor; ölçüt değiştirilmedi. Doğrulayıcı koşunun sham satırında (10 REP) izlenmeli.
