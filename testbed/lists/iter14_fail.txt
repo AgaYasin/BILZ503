@@ -1,0 +1,4 @@
+# iter 14.4: ilk oturum denemede bilerek teknik denetimden bırakılır (yakalama kapsayıcısı dışarıdan öldürülür)
+reject dtls on p2 r91
+sham oscore - p2 r92
+observe nosec - p2 r93

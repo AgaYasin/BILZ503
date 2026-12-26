@@ -1,0 +1,3 @@
+# iter 14.4: iki normal oturum (matris dışı REP)
+sham nosec - p2 r90
+fuzzing oscore - p2 r90

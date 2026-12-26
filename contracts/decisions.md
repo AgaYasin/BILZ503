@@ -518,3 +518,12 @@ Sorun: eski liste r1-r30 kullanıyordu. 114 oturumun adı pilotla aynıydı; ko�
  - Denetim (testbed/lists/check_confirmatory.py): data/ altında arşivler dahil 3425 dosyada listedeki oturuma ait 0; 13 pilot listesiyle ortak ad 0, ortak tohum anahtarı 0. Denetleyici eski listede KALDI veriyor.
  - Blok deseni (BSSB/SBBS dörtlü sayısı; kip ve yığın aynı deseni paylaşır): amplification 47/43, fuzzing 48/42, reject p2 40/50, reject p3 45/45, reject p1 17/13, observe p2 49/41, observe p1 11/19, sham 45/45. Toplam 302/298.
  - session.sh yalnız r1-r40'ı kabul ediyordu; doğrulama satırına r90-r99 (deneme) ve r101-r130 eklendi. Dosya imajların içinde değil, bağlanan klasörde. r1-r40'tan 7 REP x 5 sınıf x 3 kipte türetilen bütün değerler (desen, tohum, ad, port) önce/sonra aynı.
+
+Karar 14.2: Koşucu, tekrarlanabilirlik (feat/confirmatory-prep). Bütün hipotezler (H1a-H5): hangi oturumun neden yinelendiği ya da eksik olduğu izlenebilir olmalı; kural 5. Trafik üreten kod, ısınma, çizelge, öznitelik değişmedi.
+ - Teknik denetimden kalan oturum en çok 2 kez yinelenir (toplam 3 deneme). Sayaç data/failed/<SID>/tryN klasörleridir; yeniden başlatınca sıfırlanmaz. Üçüncüden sonra VAZGECILDI, eksik oturum olarak raporlanır.
+ - Kalan denemenin bütün dosyaları (pcap, etiket, session, CSV, ısınma işareti, log) o klasöre taşınır; nedeni neden.txt ve data/failed/kayit.tsv'de.
+ - Kesinti deneme sayılmaz, kesintiN klasöründe ve kayıtta "kesinti" olarak durur. Sinyal yakalanamadan kapanma (pencere, elektrik) bir sonraki başlatmada yarım dosyalardan anlaşılır.
+ - Docker'ın durması da kesinti sayılır ve koşu durur. Yoksa gece Docker kapanırsa kalan bütün oturumlar saniyeler içinde 3 denemesini tüketirdi.
+ - Ön denetim (yalnız confirmatory.txt): dondurma dosyasındaki commit, dört imaj özeti, liste SHA-256'sı, çalışma ağacı. HEAD dondurulan commit'ten yalnız contracts/freeze_draft.md'de ayrılabilir (dosya kendi commit'inin özetini içeremez). İzlenen dosyada değişiklik ya da testbed/common, testbed/lists, pipeline altında izlenmeyen dosya "kirli" sayılır; başka yerdeki izlenmeyen dosya sayılmaz. İmajlar ve testbed/ ile pipeline/ kodu her oturumdan önce yeniden denetlenir.
+ - data/STOP: o anki deneme bitince durur, dosyayı siler, aynı komutla sürer. Kalan oturum ve tahmini süre her oturumdan sonra log'da.
+ - Aynı anda ikinci koşucu başlamaz (kilit); iki koşucu birbirinin kapsayıcılarını kapatırdı.
