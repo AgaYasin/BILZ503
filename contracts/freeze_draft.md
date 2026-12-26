@@ -1,6 +1,6 @@
 # Dondurma taslağı
 
-> **TASLAK, onaylanmadı.** Hoca onayı olmadan doğrulayıcı koşu başlamaz. Bu dosyada pilot sonuç yoktur. Kuralların kaynağı charter v0.13 ve `decisions.md` Karar 14.1–14.5.
+> **DONDURULDU, 2026-12-26 12:50 (UTC+3).** Bu dosyada pilot sonuç yoktur. Kuralların kaynağı charter v0.13 ve `decisions.md` Karar 14.1–14.5.
 
 ## 1. Kod, imajlar ve liste
 
@@ -46,7 +46,7 @@ Geri yükleme: `docker load -i testbed/image_archive/<dosya>`.
 - Dağılım: ana 360, dolgu (reject p3) 90, sabit yanıt (reject ve observe p1) 60, çapraz yığın (libcoap fuzzing ve reject) 180, sham 90.
 - REP'ler r101'den başlar (30'lu hücreler r101–r130, 10'lular r101–r110). Pilotla ortak oturum adı ve ortak istek tohumu yok; `testbed/lists/check_confirmatory.py` denetler.
 - Art arda iki oturum ne aynı kipte ne aynı sınıfta.
-- Beklenen süre yaklaşık 31 saat (oturum başına ~142 s), disk yaklaşık 3,3 GB. Birkaç güne bölünebilir.
+- Beklenen süre yaklaşık 31 saat (oturum başına ~142 s), disk yaklaşık 3,3 GB. Kesintisiz koşulması planlandı; kesilirse aynı komutla sürer.
 
 ## 4. Tohumlar
 
@@ -113,6 +113,8 @@ Koşu sürerken imaj derlenmez, `testbed/` ve `pipeline/` altındaki dosyalar de
 
 Bitince analiz (`testbed` klasöründe): `docker compose --profile analysis run --rm confirm`
 
-## 9. Onaydan önce karar bekleyenler
+## 9. Onay kaydı
 
-- Hoca onayı.
+- Hoca, 2026-12-26 (kullanıcı aracılığıyla): karar kuralları ve 0,55 sınırı, aynı düğüm karşılaştırması, 10 s'lik bloklu düzen onaylandı; 16-48 baytlık yanıt aralığı ve yaklaşık %10 Observe oranına itiraz yok.
+- Geri kalan tasarım kararları (oturum sayısı, sham 30 REP, başarısız oturum kuralı) ekibin kararıdır.
+- İterasyon 14 kodu 2026-12-26'da depodan doğrulandı.
