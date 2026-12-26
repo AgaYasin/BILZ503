@@ -119,6 +119,19 @@ services:
     entrypoint: ["python", "-u", "evaluate.py"]
     volumes:
       - ./data:/data
+      - ./lists:/lists:ro
+
+  # Doğrulayıcı analiz (iter 14.3): yalnız confirmatory.txt'deki, done işaretli, dondurulan commit'li oturumlar.
+  #   docker compose --profile analysis run --rm confirm
+  confirm:
+    image: testbed-pipeline
+    profiles: ["analysis"]
+    network_mode: "none"
+    entrypoint: ["python", "-u", "confirm.py"]
+    volumes:
+      - ./data:/data
+      - ./lists:/lists:ro
+      - ../contracts:/contracts:ro
 
 # PSK repoda değil; README 5.2.1 ile oluşturulur. NoSec oturumlarında da dosya
 # bulunmalı (Compose secret dosyasını her zaman bağlar), ama yalnızca dtls'te okunur.

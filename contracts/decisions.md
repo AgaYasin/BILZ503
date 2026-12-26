@@ -527,3 +527,19 @@ Karar 14.2: Koşucu, tekrarlanabilirlik (feat/confirmatory-prep). Bütün hipote
  - Ön denetim (yalnız confirmatory.txt): dondurma dosyasındaki commit, dört imaj özeti, liste SHA-256'sı, çalışma ağacı. HEAD dondurulan commit'ten yalnız contracts/freeze_draft.md'de ayrılabilir (dosya kendi commit'inin özetini içeremez). İzlenen dosyada değişiklik ya da testbed/common, testbed/lists, pipeline altında izlenmeyen dosya "kirli" sayılır; başka yerdeki izlenmeyen dosya sayılmaz. İmajlar ve testbed/ ile pipeline/ kodu her oturumdan önce yeniden denetlenir.
  - data/STOP: o anki deneme bitince durur, dosyayı siler, aynı komutla sürer. Kalan oturum ve tahmini süre her oturumdan sonra log'da.
  - Aynı anda ikinci koşucu başlamaz (kilit); iki koşucu birbirinin kapsayıcılarını kapatırdı.
+
+Karar 14.3: Doğrulayıcı analiz, pipeline/confirm.py (feat/confirmatory-prep). H1a, H1b, H2, H3, H4, H5; charter v0.13 "Karar kuralları".
+ZAMAN KAYDI: H1a, H1b, H4 ve H5'in sayısal kuralları pilot veri görüldükten SONRA, doğrulayıcı koşudan ÖNCE yazıldı (2026-12-26). H2'nin eşiği (0,90) ve H3'ün ölçütü (üst sınır <= 0,55) pilottan önce vardı, değişmedi; H3'ün ÇÜRÜTÜLDÜ koşulu ve hepsinin 10000'lik eşleştirilmiş bootstrap'la uygulanışı bu iterasyonda yazıldı. Makalede böyle belirtilmeli.
+Kurallar (RF, aynı düğüm, 1 s, REP'e göre bölme; farklar REP eşleştirmeli, oturum bootstrap'ı 10000, yüzdelik GA):
+ - H1a (RQ1) sınıf 2, A+M+B: NoSec-OSCORE %95 GA alt > 0 VE OSCORE-DTLS %90 GA (-0,05; 0,05) içinde.
+ - H1b (RQ1) sınıf 4, M+B: OSCORE-DTLS %95 GA alt > 0 VE NoSec-OSCORE %95 GA üst < 0,05.
+ - H2 sınıf 1, A+M+B: üç kipte %95 GA alt > 0,90.
+ - H3 sınıf 2, A+M+B: OSCORE ve DTLS'te %95 GA üst <= 0,55; birinde alt > 0,55 ise ÇÜRÜTÜLDÜ. Yanında, karara girmeden, A_boyut+M+B ve sham.
+ - H4 (RQ4) sınıf 2: OSCORE ve DTLS'te saf - denetimli %95 GA alt > 0 (saf = rastgele pencere bölmesi + S_, evaluate.py'deki koşul).
+ - H5 (RQ5) sınıf 3, A: OSCORE ve DTLS'te p2 alt > 0,55 VE p2-p3 %95 GA alt > 0.
+ - Öbür bütün durumlar KARARSIZ; ÇÜRÜTÜLDÜ yalnız H3'te var. Hesaplanamayan (eksik) hücre SAĞLANDI veremez.
+Girdi: yalnız confirmatory.txt'deki, done işaretli, dondurulan commit'li oturumlar; liste özeti dondurma dosyasıyla uyuşmazsa durur. Eksik oturum sayısı ve nedeni en üstte; koşu bitmeden çalıştırılırsa "ara durum" uyarısı yazar.
+Hesap tek yerde: model, bölme, metrik ve bootstrap evaluate.py'den evalcore.py'ye TAŞINDI, iki betik de onu kullanır. Doğrulama: evaluate.py'nin 13 tablosu (141 pilot oturum) taşımadan önceki çıktıyla bayt bayt aynı.
+evaluate.py'ye --list eklendi (yalnız listedeki oturumlar); pilot ve r101+ birlikte bulunur ve --list verilmezse durur (kural 5).
+Testler (pipeline/test_confirm.py, 12 test, hepsi geçti): sentetik pencere skorlarıyla her kuralın verebildiği bütün sonuçlar (H3: üç sonuç; öbürleri: SAĞLANDI ve KARARSIZ, ters yönde bile ÇÜRÜTÜLDÜ vermiyor), sınır eşitlikleri, eksik hücre, REP eşlemesi, girdi seçimi.
+Pilot veriyle çalıştırıldı (117 oturum, ~10 s); yalnız çalıştığını gösterir, hüküm yazılmadı.

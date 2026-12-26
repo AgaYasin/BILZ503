@@ -26,73 +26,20 @@ Rastgelelik tek yerden: --seed. Çıktıda yazılır. PİLOT: bulgu değil.
 """
 import argparse
 import glob
-import multiprocessing as mp
 import os
 import re
 import sys
-import warnings
 
-for _v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS"):   # paralellik süreç düzeyinde (pmap)
-    os.environ.setdefault(_v, "1")
-
+import evalcore as core   # numpy'den önce: iş parçacığı sayısını sabitler
 import numpy as np
 import pandas as pd
 import sklearn
-from sklearn.ensemble import RandomForestClassifier
-from sklearn.exceptions import ConvergenceWarning
-from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import average_precision_score, roc_auc_score, roc_curve
-from sklearn.model_selection import StratifiedKFold
-from sklearn.neural_network import MLPClassifier
-from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.metrics import roc_auc_score
 
-# MLP yakınsama uyarıları susturulur ama SAYILIR ve sonda raporlanır.
-N_CONV_WARN = 0
-_orig_showwarning = warnings.showwarning
+from evalcore import ABLATION, ATTACK_ORDER, H3_UPPER, MODELS, MODES, SEED, assert_supervised, model, per_session, pmap
 
-
-def _count_warning(message, category, *a, **k):
-    global N_CONV_WARN
-    if issubclass(category, ConvergenceWarning):
-        N_CONV_WARN += 1
-        return
-    _orig_showwarning(message, category, *a, **k)
-
-
-warnings.showwarning = _count_warning
-warnings.simplefilter("always", ConvergenceWarning)
-
-
-def _pcall(i):
-    n0 = N_CONV_WARN
-    return _PFN(_PITEMS[i]), N_CONV_WARN - n0
-
-
-def pmap(fn, items):
-    """Bağımsız işleri süreçlere böler (fork: veri kopyalanmaz), sırayı korur. Her iş kendi tohumunu
-    taşıdığından sonuç sıralı koşuyla aynı; yakınsama uyarıları toplanır."""
-    global _PFN, _PITEMS, N_CONV_WARN
-    _PFN, _PITEMS = fn, list(items)
-    if not _PITEMS:
-        return []
-    with mp.get_context("fork").Pool(min(os.cpu_count() or 1, 14)) as pool:
-        res = pool.map(_pcall, range(len(_PITEMS)), chunksize=1)
-    N_CONV_WARN += sum(n for _, n in res)
-    return [r for r, _ in res]
-
-
-SEED = 20261223
-MODES = ["nosec", "oscore", "dtls-cookie-on"]
-ATTACK_ORDER = ["amplification", "fuzzing", "reject", "observe", "sham"]
 NOT_IN_LOAO = {"sham"}
-GROUP_PREFIX = {"A": "A_", "M": "M_", "B": "B_", "S": "S_"}
-# A'nın alt grupları (iter 13.1; H3, H1a, RQ3): A_zaman = süre öznitelikleri, A_boyut = kalan A
-# (sayı, boyut, yön). Yalnız ablasyon satırı; A'nın kendisi değişmez.
-A_ZAMAN = ["A_duration", "A_iat_mean", "A_iat_std"]
-ABLATION = ["A", "A_boyut", "A_zaman", "M", "B", "A+M", "A+B", "M+B", "A_boyut+M+B", "A+M+B"]
 NEGATIVES = ["ayni_dugum", "tum_benign"]
-H3_UPPER = 0.55
 N_PERM = 200
 
 ap = argparse.ArgumentParser()
@@ -104,13 +51,17 @@ ap.add_argument("--seed", type=int, default=SEED)
 ap.add_argument("--boot", type=int, default=1000)
 ap.add_argument("--perm", type=int, default=N_PERM)
 ap.add_argument("--stack", default="aiocoap", choices=["aiocoap", "libcoap"])   # ana tablolar tek yığın
+ap.add_argument("--list", help="yalniz bu listedeki oturumlar (or. /lists/confirmatory.txt); kural 5")
 args = ap.parse_args()
-OUT = os.path.join(args.out, f"{args.profile}_w{args.window}_s{args.seed}" + ("" if args.stack == "aiocoap" else f"_{args.stack}"))
+ONLY = set(core.read_list(args.list)["sid"]) if args.list else None
+OUT = os.path.join(args.out, f"{args.profile}_w{args.window}_s{args.seed}" + ("" if args.stack == "aiocoap" else f"_{args.stack}")
+                   + (f"_{os.path.splitext(os.path.basename(args.list))[0]}" if args.list else ""))
 os.makedirs(OUT, exist_ok=True)
 
 print(f"SEED={args.seed} profile={args.profile} window={args.window}s boot={args.boot} perm={args.perm}")
 print(f"numpy={np.__version__} pandas={pd.__version__} sklearn={sklearn.__version__}")
-print("PILOT VERI: dogrulayici analize girmez; 3 tekrar, bulgu degil. 3 oturumda H3 hukmu YAZILMAZ.\n")
+if not (args.list and os.path.basename(args.list) == "confirmatory.txt"):
+    print("PILOT VERI: dogrulayici analize girmez; 3 tekrar, bulgu degil. 3 oturumda H3 hukmu YAZILMAZ.\n")
 
 
 # --- Veri -----------------------------------------------------------------------
@@ -124,10 +75,15 @@ def load(kind, profile=None):
     # Yalnız "bitti" işaretli oturumlar (run_matrix.sh): yarım kalan ya da iki denemesi de başarısız
     # oturumun diskte kalan dosyası analize giremez (iter 13 kesinti denemesi).
     sid_ = lambda f: re.sub(r"(_w\d+)?\.csv$", "", os.path.basename(f))[len(kind) + 1:]
+    if ONLY is not None:
+        files = [f for f in files if sid_(f) in ONLY]
     unfinished = [f for f in files if not os.path.exists(os.path.join(args.data, f"done_{sid_(f)}.ok"))]
     if unfinished:
         print(f"UYARI: done isareti yok, ATLANDI ({kind}, {profile}): {[sid_(f) for f in unfinished]}")
     files = [f for f in files if f not in unfinished]
+    # Kural 5 (iter 14.1): pilot (r1-r99) ve doğrulayıcı (r101+) oturumlar aynı tabloya giremez.
+    if len({int(re.search(r"_r(\d+)$", sid_(f)).group(1)) > 100 for f in files}) == 2:
+        sys.exit("pilot ve dogrulayici oturumlar birlikte; --list ver")
     if not files:
         if other:
             return None
@@ -143,10 +99,7 @@ DF_ALL["y"] = (DF_ALL["label"] == "attack").astype(int)
 df = DF_ALL[DF_ALL["stack"] == args.stack].copy()
 print(f"yigin={args.stack}; dosyalardaki yiginlar: {DF_ALL.groupby('stack')['session_id'].nunique().to_dict()}")
 df["y"] = (df["label"] == "attack").astype(int)
-FEATS = {g: [c for c in df.columns if c.startswith(p)] for g, p in GROUP_PREFIX.items()}
-FEATS["A_zaman"] = [c for c in FEATS["A"] if c in A_ZAMAN]
-FEATS["A_boyut"] = [c for c in FEATS["A"] if c not in A_ZAMAN]
-assert len(FEATS["A_zaman"]) == len(A_ZAMAN) and len(FEATS["A_boyut"]) + len(A_ZAMAN) == len(FEATS["A"])
+FEATS = core.feature_groups(df.columns)
 REPS = sorted(df["repetition"].unique(), key=lambda r: int(r[1:]))
 ATTACKS = [a for a in ATTACK_ORDER if a in set(df["attack"])]
 print(f"{df['session_id'].nunique()} oturum, {len(df)} pencere, REP={REPS}, siniflar={ATTACKS}")
@@ -154,110 +107,21 @@ print(pd.crosstab(df["attack"], df["mode"]).to_string(), "\n(satir: pencere)\n")
 
 
 def feats_of(spec):
-    return [c for g in spec.split("+") for c in FEATS[g]]
-
-
-def assert_supervised(cols):
-    bad = [c for c in cols if c.startswith("S_")]
-    assert not bad, f"denetimli protokolde S_ ozniteligi: {bad}"
+    return core.feats_of(FEATS, spec)
 
 
 def cell(a, m, neg="ayni_dugum"):
-    d = df[(df["attack"] == a) & (df["mode"] == m) & (df["near_boundary"] == 0)]
-    if neg == "ayni_dugum":
-        d = d[d["source"] == "A2"]          # saldırı pencereleri zaten yalnız A2
-    return d
+    return core.cell(df, a, m, neg)
 
 
 # --- Modeller ve metrikler ----------------------------------------------------------
-def model(name, seed):
-    if name == "rf":
-        return RandomForestClassifier(n_estimators=200, random_state=seed, n_jobs=1)
-    if name == "lr":
-        return make_pipeline(StandardScaler(), LogisticRegression(max_iter=5000, random_state=seed))
-    if name == "mlp":
-        return make_pipeline(StandardScaler(), MLPClassifier(hidden_layer_sizes=(32,), max_iter=1000,
-                                                             random_state=seed))
-    raise ValueError(name)
-
-
-MODELS = ["rf", "lr", "mlp"]
-
-
-def tpr_at(y, s, fpr_max=0.01):
-    fpr, tpr, _ = roc_curve(y, s)
-    return float(tpr[fpr <= fpr_max].max())
-
-
-def per_session(pred):
-    """Oturum başına AUROC / PR-AUC / TPR@%1FPR (iki sınıf da olan oturumlar)."""
-    rows = []
-    for sid, g in pred.groupby("session_id"):
-        y, s = g["y"].to_numpy(), g["score"].to_numpy()
-        if len(np.unique(y)) == 2:
-            rows.append((roc_auc_score(y, s), average_precision_score(y, s), tpr_at(y, s)))
-    return np.array(rows)
-
-
-BLOCK_S = 10
-
-
-def block_auroc(pred):
-    """İkincil, yalnız rapor: oturum başına, 1 s skorlarının 10 s'lik blok ortalaması
-    üzerinden AUROC (blok etiketi = pencerelerinin etiketi; near_boundary zaten dışarıda)."""
-    if pred.empty or "win" not in pred:
-        return np.nan
-    # blok = (oturum, kaynak, 10 s): tum_benign'de benign istemcinin pencereleri ayrı blok
-    b = pred.assign(blk=pred["win"] // BLOCK_S).groupby(["session_id", "src", "blk"]).agg(
-        y=("y", "mean"), score=("score", "mean")).reset_index()
-    b["score"] = b["score"].round(9)   # eşit skorların ortalaması son bitte farklılaşmasın (sahte sıralama)
-    assert b["y"].isin([0, 1]).all(), "blok icinde karisik etiket"
-    v = [roc_auc_score(g["y"], g["score"]) for _, g in b.groupby("session_id") if g["y"].nunique() == 2]
-    return float(np.mean(v)) if v else np.nan
-
-
+# Model, metrik ve bölme evalcore.py'de (iter 14.3: confirm.py ile ORTAK, kopya yok).
 def metrics(pred, seed, boot=None):
-    """ANA: oturum başına AUROC ortalaması, %95 GA oturumlar üzerinden bootstrap.
-    EK: birleşik (pooled) AUROC; ikincil blok düzeyi AUROC (blok)."""
-    ps = per_session(pred)
-    y, s = pred["y"].to_numpy(), pred["score"].to_numpy()
-    pooled = roc_auc_score(y, s) if len(np.unique(y)) == 2 else np.nan
-    blok = block_auroc(pred)
-    if len(ps) == 0:
-        return dict(auroc=np.nan, lo=np.nan, hi=np.nan, prauc=np.nan, tpr1=np.nan,
-                    pooled=pooled, blok=blok, n_sess=0)
-    rng = np.random.default_rng(seed)
-    b = args.boot if boot is None else boot
-    means = [ps[rng.integers(0, len(ps), len(ps)), 0].mean() for _ in range(b)]
-    lo, hi = np.percentile(means, [2.5, 97.5])
-    return dict(auroc=ps[:, 0].mean(), lo=lo, hi=hi, prauc=ps[:, 1].mean(), tpr1=ps[:, 2].mean(),
-                pooled=pooled, blok=blok, n_sess=len(ps))
+    return core.metrics(pred, seed, args.boot if boot is None else boot)
 
 
 def cv_predict(d, cols, mname, split, seed, ycol="y"):
-    """Test katı tahminleri. split='rep': leave-one-REP-out; 'random': katmanlı rastgele."""
-    out = []
-    if split == "rep":
-        for r in REPS:
-            tr, te = d[d["repetition"] != r], d[d["repetition"] == r]
-            assert not set(tr["repetition"]) & set(te["repetition"]), "E4: REP hem egitimde hem testte"
-            if te.empty or tr[ycol].nunique() < 2:
-                continue
-            m = model(mname, seed).fit(tr[cols], tr[ycol])
-            out.append(pd.DataFrame({"session_id": te["session_id"].to_numpy(), "y": te[ycol].to_numpy(),
-                                     "win": te["window_index"].to_numpy(), "src": te["source"].to_numpy(),
-                                     "score": m.predict_proba(te[cols])[:, 1]}))
-    else:
-        skf = StratifiedKFold(n_splits=len(REPS), shuffle=True, random_state=seed)
-        for tri, tei in skf.split(d, d[ycol]):
-            tr, te = d.iloc[tri], d.iloc[tei]
-            m = model(mname, seed).fit(tr[cols], tr[ycol])
-            out.append(pd.DataFrame({"session_id": te["session_id"].to_numpy(), "y": te[ycol].to_numpy(),
-                                     "win": te["window_index"].to_numpy(), "src": te["source"].to_numpy(),
-                                     "score": m.predict_proba(te[cols])[:, 1]}))
-    if not out:
-        return pd.DataFrame(columns=["session_id", "y", "win", "src", "score"])
-    return pd.concat(out, ignore_index=True)
+    return core.cv_predict(d, cols, mname, split, seed, REPS, ycol)
 
 
 def fmt(r):
@@ -667,5 +531,5 @@ for (a, r), s in pk[(pk["dir"] == "req") & (pk["cls"] == "benign")].groupby(["at
 save(pd.DataFrame(rows), "fcheck_request_sequence",
      "F3: benign istek boyutu dizisi, kip - nosec farki (tek deger = ayni dizi)")
 
-print(f"MLP yakinsama uyarisi: {N_CONV_WARN} (max_iter=1000)")
+print(f"MLP yakinsama uyarisi: {core.N_CONV_WARN} (max_iter=1000)")
 print(f"Ciktilar: {OUT}")
