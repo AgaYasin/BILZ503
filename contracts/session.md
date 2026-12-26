@@ -39,7 +39,7 @@ Değişken parametreler ayrı ortam değişkenleri olarak verilir. Hiçbir bile�
 | `MODE` | `nosec` \| `oscore` \| `dtls` | `nosec` |
 | `COOKIE` | `MODE=nosec`/`oscore` iken boş; `MODE=dtls` iken `on` \| `off` (zorunlu) | boş |
 | `PROFILE` | `p1` \| `p2` \| `p3`: benign /time yanıt payload'ı (aşağıda) | `p1` |
-| `REP` | `r1` … `r40` | `r1` |
+| `REP` | `r1` … `r40` pilot; `r90` … `r99` deneme (matris dışı); `r101` … `r130` doğrulayıcı koşu (iter 14.1: ad ve tohum pilotla ayrık) | `r1` |
 
 **PROFILE** (sunucu uygular; yanıt boyutu isteğin türüne veya gönderene BAKMAZ):
 - `p1`: /time payload'ı sabit 26 B (ISO zaman damgası). Duyarlılık koşulu.

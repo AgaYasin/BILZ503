@@ -509,3 +509,12 @@ Kesinti denemesi (r38, 3 oturum, matris dışı): ikinci oturumun ortasında ko�
  - Koşucu değiştirilmedi. Bulunan açık (başarısız oturumun diskte kalan CSV'si analize girebilirdi) evaluate.py'deki done süzgeciyle kapatıldı.
 Dondurma taslağı: contracts/freeze_draft.md (TASLAK, onaylanmadı).
 SAPMALAR: (i) Yeniden kullanılan oturum 9 değil 7 (Karar 13.2). (ii) Zincir sürerken commit atılmadı; bölüm commit'leri koşulardan sonra. (iii) "net" gürültü kipi spec dışı ek (Karar 13.1).
+
+Karar 14.1: Doğrulayıcı liste, 780 oturum (feat/confirmatory-prep). Kural 5 (pilot veri doğrulayıcı analize girmez); H1a, H1b, H2, H3, H4, H5. Koşu YAPILMADI.
+Sorun: eski liste r1-r30 kullanıyordu. 114 oturumun adı pilotla aynıydı; koşucu bunları "done" sayıp atlayacak, pilot veri asıl veriye karışacaktı. İstek tohumları da aynı olurdu.
+ - REP r101'den başlar: 30'lu hücreler r101-r130, 10'lular r101-r110. Sham 10 -> 30 REP (H3 hücrelerine aynı kesinlikte referans; H3, RQ4). Toplam 780. Tohum CONFIRMATORY-v2, bir kez üretildi; dağılıma bakıp tohum değiştirilmedi.
+ - Art arda iki oturum ne aynı kipte ne aynı sınıfta (betikte assert).
+ - SHA-256 5ab1c041156ea32371fb6f4948a68f2e2b46b7dd2961bf63fec309f0e4d60c6c. Önceki özet (da24d3f5…) geçersiz.
+ - Denetim (testbed/lists/check_confirmatory.py): data/ altında arşivler dahil 3425 dosyada listedeki oturuma ait 0; 13 pilot listesiyle ortak ad 0, ortak tohum anahtarı 0. Denetleyici eski listede KALDI veriyor.
+ - Blok deseni (BSSB/SBBS dörtlü sayısı; kip ve yığın aynı deseni paylaşır): amplification 47/43, fuzzing 48/42, reject p2 40/50, reject p3 45/45, reject p1 17/13, observe p2 49/41, observe p1 11/19, sham 45/45. Toplam 302/298.
+ - session.sh yalnız r1-r40'ı kabul ediyordu; doğrulama satırına r90-r99 (deneme) ve r101-r130 eklendi. Dosya imajların içinde değil, bağlanan klasörde. r1-r40'tan 7 REP x 5 sınıf x 3 kipte türetilen bütün değerler (desen, tohum, ad, port) önce/sonra aynı.

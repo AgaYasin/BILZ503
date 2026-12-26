@@ -68,8 +68,10 @@ case "$STACK" in
     *) die "STACK aiocoap|libcoap olmali (verilen: '$STACK')" ;;
 esac
 case "$REP" in
-    r[1-9]|r[1-3][0-9]|r40) ;;
-    *) die "REP r1..r40 olmali (verilen: '$REP')" ;;
+    r[1-9]|r[1-3][0-9]|r40) ;;              # pilot
+    r9[0-9]) ;;                             # deneme, matris dışı (iter 14.4)
+    r10[1-9]|r1[12][0-9]|r130) ;;           # doğrulayıcı koşu (iter 14.1); pilotla ad ve tohum ayrık
+    *) die "REP r1..r40, r90..r99 ya da r101..r130 olmali (verilen: '$REP')" ;;
 esac
 
 # --- Bloklu çizelge (iter 12; kural 6): etiket oturum içi zamandan bağımsız -------
