@@ -50,6 +50,8 @@ Değişken parametreler ayrı ortam değişkenleri olarak verilir. Hiçbir bile�
 
 **Session JSON ek alanları:** `client_seed_benign`, `client_seed_a2`, `git_commit`, `image_ids` (oturum başında; `run_matrix.sh` doldurur, yoksa `unknown`) ve `tcpdump_dropped` (oturum sonunda eklenir).
 
+**Isınma (iter 13.2):** oturum saati başlamadan iki düğüm de 4 x 1000 istek gönderir (normal, fuzzing, reject, Observe; sabit plan, `coap_common.warmup_plan`); t<0, analize girmez.
+
 **Toplu koşucu:** `testbed/run_matrix.sh liste.txt` (satır: `ATTACK MODE COOKIE PROFILE REP`, boş COOKIE için `-`). Biten oturumu atlar (`data/done_<id>.ok`), başarısızı bir kez yeniler, kesilince kaldığı yerden sürer. "Bitti" = etiket bu koşuya ait + `tcpdump_dropped == 0` + çıkarılan satır sayısı aralıkta (amplification 180–200, diğerleri 155–195).
 
 **Meşru Observe:** benign isteklerin (benign istemci ve A2 benign fazları, aynı kod) ve sınıf 2/3 saldırı isteklerinin %10'u Observe=0 taşır; sınıf 4 (observe) %100. Sunucu bildirim göndermez.

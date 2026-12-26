@@ -479,3 +479,33 @@ Oturum başına AUROC (pencere, r1..r20):
   dtls   A+M+B  0,552 0,591 0,537 0,536 0,472 0,494 0,485 0,566 0,501 0,593 0,637 0,538 0,485 0,486 0,413 0,538 0,497 0,453 0,559 0,511
 KAPI 3 GEÇTİ: 6/6 hücre aralıkta. 13.4'e geçildi.
 NOT: DTLS A'nın GA alt sınırı 0,503, yani GA 0,5'i içermiyor. Ölçüt ortalama üzerinden tanımlı olduğu için kapıyı etkilemiyor; ölçüt değiştirilmedi. Doğrulayıcı koşunun sham satırında (10 REP) izlenmeli.
+
+Karar 13.4: Kalan hücrelerin provası, 720 listesi, yeniden üretim ve kesinti denemesi (feat/response-time). RQ1, RQ5, H5, N1, kural 6 ve 7. PİLOT, BULGU DEĞİL; hücre başına 2 REP, yorum yok.
+Prova: 36 oturum (amplification p2; reject p3; reject ve observe p1; libcoap fuzzing ve reject p2; r1–r2). 36/36 ilk denemede, düşen paket 0, 1 sa 25 dk. Commit ve imajlar 13.2 ile aynı.
+Tek komut: evaluate.py --profile p2 bütün tabloları üretiyor (ablasyon, A alt grupları, saf/denetimli, LOAO, çapraz yığın, dolgu, sabit yanıt, sham, kontroller).
+ - Eklenen: profil karşılaştırması (dolgu p2|p3, sabit yanıt p2|p1; yalnız ortak REP'ler, eğitim boyu eşit), F2'nin p1 ve p3 satırları, çapraz yığın paralel.
+ - Eklenen: "done" işareti olmayan oturum yüklenmez, adı UYARI olarak yazılır (kesinti denemesinin sonucu).
+ - Doğrulama: iter 12 verisinde 12 tablonun 11'i eski çıktıyla bayt bayt aynı, 12.'de yalnız yeni "profile" sütunu var.
+ - Koşular pipeline=c257d70d7a24 ile yapıldı; güncel evaluate.py koşulardan sonra derlendi: pipeline=06b33efb9fc3. extract_features.py değişmedi.
+Tablolar (RF, aynı düğüm; A / M+B / A+M+B):
+  amplification p2: üç kipte A ve A+M+B 1,00; M+B nosec 1,00, oscore 0,54, dtls 0,50.
+  dolgu, reject A p2 -> p3 (r1–r2): nosec 0,94 -> 0,59, oscore 0,96 -> 0,56, dtls 0,91 -> 0,53. A+M+B: 1,00 -> 1,00, 0,97 -> 0,58, 0,92 -> 0,54.
+  sabit yanıt, A p2 -> p1 (r1–r2): reject 0,94 -> 1,00, 0,96 -> 1,00, 0,91 -> 1,00; observe 0,88 -> 0,65, 0,83 -> 0,90, 0,42 -> 0,79.
+  çapraz yığın A+M+B, aio->lib | lib->aio: fuzzing nosec 1,00 | 1,00, oscore 0,56 | 0,50, dtls 0,44 | 0,43; reject nosec 1,00 | 1,00, oscore 0,98 | 0,94, dtls 1,00 | 0,96.
+  LOAO A+M+B (nosec / oscore / dtls): amplification 0,92 / 0,73 / 0,84; fuzzing 0,95 / 0,54 / 0,53; reject 0,99 / 0,49 / 0,57; observe 0,94 / 0,69 / 0,58.
+  Permütasyon ortalaması 15/15 hücrede 0,497–0,507.
+  F2: p3'te Observe'suz isteğe verilen yanıt tek boyut (nosec 338/338, oscore 340/340, dtls 341/342). DTLS'teki tek sapma denetimin eşleme sınırı: r1'de benign istemci NoSec'ten bir istek fazla göndermiş (99/98), bu son isteğin Observe bayrağı NoSec'ten alınamıyor; yanıt boyutu (127 B) Observe yanıtınınki. Veri hatası değil, denetim değiştirilmedi.
+Gözlem: amplification_oscore_p2_r2'de sunucu bir isteği OSCORE replay korumasıyla 4.01 döndürerek reddetti (~18 bin istekte 1). İstemcinin PIV'leri yinelenmiyor; pcap'te iki istek ters sırada. Oturum geçerli sayıldı.
+720 listesi: testbed/lists/confirmatory.txt, üreten make_confirmatory.py (tohum CONFIRMATORY-v1). KOŞULMADI. SHA-256 da24d3f55ef9011a35f4972c9f8e8d02fac9262ff0c1c470b4cd056a275b0da7.
+ - Art arda iki oturum ne aynı kipte ne aynı sınıfta. Hücre dağılımı charter matrisiyle aynı. Beklenen 28,3 saat, 3,2 GB (amplification 15,5 MB, diğerleri 2,8 MB/oturum).
+Yeniden üretim (fuzzing nosec p2 r3; reject oscore libcoap p2 r2; observe dtls p2 r3 ikinci kez koşuldu; tablolara ilk koşular girdi):
+ - Blok deseni, tohumlar, etiket aralıkları (t0'a göre) aynı. Ortak isteklerin boyut dizisi aynı (6/6 dizi; birinde sabit +1 B token farkı). İstek sayısı en çok 1 fark.
+ - İSTEK BAZINDA ETİKET TAM AYNI DEĞİL: A2 isteklerinin 92/94, 94/97, 94/99'u aynı etiketi aldı. Blok sınırına yakın istek komşu bloğa kayıyor: istemci döngüsünün başlangıcı start_ts'e göre saniye altı oynuyor, gecikmeler birikiyor.
+ - Fuzzing'de kayan istek varyant sırasını da kaydırıyor (varyant S isteğinin sırasına bağlı): option listesi 51/94 istekte aynı, boyut 94/94 aynı.
+ - Aynı durum aynı REP'in üç kipi arasında da geçerli. Sınıra bitişik pencereler (near_boundary) analiz dışında. Düzeltilmedi; tasarım değişikliği olurdu.
+Kesinti denemesi (r38, 3 oturum, matris dışı): ikinci oturumun ortasında koşucunun süreç ağacı zorla öldürüldü, liste yeniden başlatıldı.
+ - Yarım oturum done sayılmadı; biten birinci oturum atlandı; ikincisi baştan koşuldu, üçüncüsü tamamlandı.
+ - Kapsayıcılar kesintiden sonra çalışmayı sürdürüyordu; yeniden başlatmada temizlendi. Yeni pcap'in ilk paketi yeniden başlatmadan sonra, eski paket yok.
+ - Koşucu değiştirilmedi. Bulunan açık (başarısız oturumun diskte kalan CSV'si analize girebilirdi) evaluate.py'deki done süzgeciyle kapatıldı.
+Dondurma taslağı: contracts/freeze_draft.md (TASLAK, onaylanmadı).
+SAPMALAR: (i) Yeniden kullanılan oturum 9 değil 7 (Karar 13.2). (ii) Zincir sürerken commit atılmadı; bölüm commit'leri koşulardan sonra. (iii) "net" gürültü kipi spec dışı ek (Karar 13.1).

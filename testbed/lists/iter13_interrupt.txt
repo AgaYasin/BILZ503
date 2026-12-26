@@ -1,0 +1,4 @@
+# iter 13 kesinti denemesi (r38: matriste yok; bitince arsive tasinir)
+fuzzing nosec - p2 r38
+reject oscore - p2 r38
+observe dtls on p2 r38

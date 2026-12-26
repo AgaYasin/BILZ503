@@ -17,7 +17,7 @@ AUROC oturum başına hesaplanıp ortalanır; %95 GA oturumlar üzerinden bootst
 (pooled) AUROC ek sütun. İkincil "blok" (iter 12, yalnız rapor): aynı 1 s skorlarının 10 s'lik
 blok ortalaması üzerinden oturum başına AUROC, ortalanır. Pencere 1 s'ye sabit. H3 ölçütü: GA üst sınırı ≤ 0,55 (3 oturumda hüküm YAZILMAZ).
 Modeller: RF, LR, küçük MLP (ölçekleme yalnız eğitim katında). Ablasyon A, M, B, A+M, A+B,
-M+B, A+M+B. LOAO: üç sınıfla eğit, dördüncüyü görülmemiş REP'te sına (sham girmez).
+M+B, A+M+B. Profil karşılaştırması (iter 13.4): dolgu p2|p3, sabit yanıt p2|p1; hepsi bu tek komutla. LOAO: üç sınıfla eğit, dördüncüyü görülmemiş REP'te sına (sham girmez).
 Kontroller: oturum içi etiket permütasyonu (hücre başına 200 yineleme, LR), tek öznitelik
 taraması, benign istemci vs A2-benign, eşleme denetimi (H3), teşhisler (iter 10 madde 5),
 K/F-kontrolleri (paket CSV'lerinden). Sahte saldırı (sham) ayrı satır.
@@ -114,13 +114,24 @@ print("PILOT VERI: dogrulayici analize girmez; 3 tekrar, bulgu degil. 3 oturumda
 
 
 # --- Veri -----------------------------------------------------------------------
-def load(kind):
+def load(kind, profile=None):
+    """profile: baska profilin dosyalari (iter 13.4 profil karsilastirmasi); yoksa None doner."""
+    other, profile = profile is not None, profile or args.profile
     suffix = r"\.csv$" if (args.window == 1 or kind == "packets") else rf"_w{args.window}\.csv$"
-    rx = re.compile(rf"^{kind}_.+_{args.profile}_r\d+" + suffix)
+    rx = re.compile(rf"^{kind}_.+_{profile}_r\d+" + suffix)
     files = sorted(f for f in glob.glob(os.path.join(args.data, f"{kind}_*.csv"))
                    if rx.match(os.path.basename(f)))
+    # Yalnız "bitti" işaretli oturumlar (run_matrix.sh): yarım kalan ya da iki denemesi de başarısız
+    # oturumun diskte kalan dosyası analize giremez (iter 13 kesinti denemesi).
+    sid_ = lambda f: re.sub(r"(_w\d+)?\.csv$", "", os.path.basename(f))[len(kind) + 1:]
+    unfinished = [f for f in files if not os.path.exists(os.path.join(args.data, f"done_{sid_(f)}.ok"))]
+    if unfinished:
+        print(f"UYARI: done isareti yok, ATLANDI ({kind}, {profile}): {[sid_(f) for f in unfinished]}")
+    files = [f for f in files if f not in unfinished]
     if not files:
-        sys.exit(f"{kind} CSV yok ({args.profile}, w{args.window})")
+        if other:
+            return None
+        sys.exit(f"{kind} CSV yok ({profile}, w{args.window})")
     d = pd.concat([pd.read_csv(f, dtype={"code": str}) for f in files], ignore_index=True)
     d["stack"] = d["stack"].fillna("aiocoap") if "stack" in d else "aiocoap"   # iter 12.3 öncesi dosyalar aiocoap
     return d
@@ -329,23 +340,22 @@ def cross_stack(a, mo, cols, train_stack, test_stack):
     return metrics(pred, args.seed), metrics(wp, args.seed)
 
 
-rows = []
+def cross_job(j):
+    a, mo, g, trs, tes = j
+    cols = feats_of(g)
+    assert_supervised(cols)
+    c, w = cross_stack(a, mo, cols, trs, tes)
+    return dict(attack=a, mode=mo, group=g, egitim=trs, sinama=tes,
+                capraz=c["auroc"], capraz_lo=c["lo"], capraz_hi=c["hi"], capraz_blok=c["blok"],
+                yigin_ici=w["auroc"], yigin_ici_lo=w["lo"], yigin_ici_hi=w["hi"], n_sess=c["n_sess"])
+
+
 STACKS = sorted(DF_ALL["stack"].unique())
 if set(STACKS) >= {"aiocoap", "libcoap"}:
-    for a in ATTACK_ORDER:
-        for mo in MODES:
-            sub = DF_ALL[(DF_ALL["attack"] == a) & (DF_ALL["mode"] == mo)]
-            if set(sub["stack"]) < {"aiocoap", "libcoap"}:
-                continue
-            for g in ["A", "M+B", "A+M+B"]:
-                cols = feats_of(g)
-                assert_supervised(cols)
-                for trs, tes in (("aiocoap", "libcoap"), ("libcoap", "aiocoap")):
-                    c, w = cross_stack(a, mo, cols, trs, tes)
-                    rows.append(dict(attack=a, mode=mo, group=g, egitim=trs, sinama=tes,
-                                     capraz=c["auroc"], capraz_lo=c["lo"], capraz_hi=c["hi"], capraz_blok=c["blok"],
-                                     yigin_ici=w["auroc"], yigin_ici_lo=w["lo"], yigin_ici_hi=w["hi"],
-                                     n_sess=c["n_sess"]))
+    _both = [(a, mo) for a in ATTACK_ORDER for mo in MODES
+             if set(DF_ALL[(DF_ALL["attack"] == a) & (DF_ALL["mode"] == mo)]["stack"]) >= {"aiocoap", "libcoap"}]
+    rows = pmap(cross_job, [(a, mo, g, trs, tes) for a, mo in _both for g in ["A", "M+B", "A+M+B"]
+                            for trs, tes in (("aiocoap", "libcoap"), ("libcoap", "aiocoap"))])
     cx = pd.DataFrame(rows)
     cx["deger"] = cx.apply(lambda r: f"{r['capraz']:.2f} | {r['yigin_ici']:.2f}" if pd.notna(r["capraz"]) else "-", axis=1)
     save(cx, "capraz_yigin", "Capraz yigin (ayni dugum, RF, oturum-basi ortalama): capraz | sinanan yiginin kendi ici",
@@ -353,6 +363,49 @@ if set(STACKS) >= {"aiocoap", "libcoap"}:
                         aggfunc="first")[["A", "M+B", "A+M+B"]])
 else:
     print(f"Capraz yigin: iki yigin yok ({STACKS}); atlandi\n")
+
+# --- 1c. Profil karşılaştırması (iter 13.4; RQ5, H5), aynı düğüm, RF --------------------------
+# dolgu: reject p2 | p3 (yanıt 48 B'ye dolgulu); sabit yanıt: reject, observe p2 | p1 (26 B sabit).
+# İki taraf da YALNIZ ortak REP'lerle, kendi profili içinde leave-one-REP-out: eğitim boyu eşit.
+PROFILE_CMP = [("dolgu", "p3", ["reject"]), ("sabit_yanit", "p1", ["reject", "observe"])]
+DF_PROF = {}
+if args.profile == "p2":
+    for _, p_, _ in PROFILE_CMP:
+        o = load("features", p_)
+        if o is not None:
+            o["y"] = (o["label"] == "attack").astype(int)
+            DF_PROF[p_] = o[o["stack"] == args.stack]
+
+
+def prof_cell(a, mo, p_):
+    d = df if p_ == args.profile else DF_PROF[p_]
+    return d[(d["attack"] == a) & (d["mode"] == mo) & (d["near_boundary"] == 0) & (d["source"] == "A2")]
+
+
+def prof_job(j):
+    name, a, mo, p_, g, common = j
+    d = prof_cell(a, mo, p_)
+    cols = feats_of(g)
+    assert_supervised(cols)
+    return dict(karsilastirma=name, attack=a, mode=mo, profile=p_, group=g, n_rep=len(common),
+                **metrics(cv_predict(d[d["repetition"].isin(common)], cols, "rf", "rep", args.seed), args.seed))
+
+
+PROF_JOBS = []
+for name, p_, atks in PROFILE_CMP:
+    for a, mo in [(a, mo) for a in atks for mo in MODES] if p_ in DF_PROF else []:
+        common = sorted(set(prof_cell(a, mo, args.profile)["repetition"]) & set(prof_cell(a, mo, p_)["repetition"]))
+        if len(common) >= 2:
+            PROF_JOBS += [(name, a, mo, q, g, common) for q in (args.profile, p_)
+                          for g in ["A_boyut", "A_zaman", "A", "M+B", "A+M+B"]]
+if PROF_JOBS:
+    prof = pd.DataFrame(pmap(prof_job, PROF_JOBS))
+    prof["cell"] = prof.apply(fmt, axis=1)
+    save(prof, "profil", "Dolgu (p2 | p3) ve sabit yanit (p2 | p1), ayni dugum, RF, ortak REP'ler: oturum-basi ortalama [%95 GA]",
+         prof.pivot_table(index=["karsilastirma", "attack", "mode", "profile"], columns="group", values="cell",
+                          aggfunc="first")[["A_boyut", "A_zaman", "A", "M+B", "A+M+B"]])
+else:
+    print("Profil karsilastirmasi: p1/p3 oturumu yok; atlandi\n")
 
 # --- 2. Saf vs denetimli (RQ4, H4), aynı düğüm ------------------------------------------
 COND = [("denetimli", "rep", "A+M+B"), ("yalniz_bolme", "random", "A+M+B"),
@@ -565,25 +618,36 @@ save(pd.DataFrame(rows), "kchecks", "K-kontrolleri (oturum basina)")
 # değil. DTLS'te Observe görünmez: isteğin bayrağı aynı (sınıf, REP, yığın, kaynak) NoSec oturumunun
 # aynı sıradaki isteğinden alınır (tohumlu istek dizisi üç kipte aynı). Observe'süz isteğe verilen
 # yanıtlar p3'te kip içinde tek boyut olmalı.
-req_ = pk[pk["dir"] == "req"].copy()
-req_["k"] = req_.groupby(["session_id", "src"]).cumcount()
-ref_ = req_[req_["mode"] == "nosec"][["attack", "repetition", "stack", "src", "k", "observe"]].rename(
-    columns={"observe": "obs_ref"})
-req_ = req_.reset_index().merge(ref_, on=["attack", "repetition", "stack", "src", "k"], how="left").set_index("index")
-req_["req_obs"] = np.where(req_["observe"] >= 0, req_["observe"], req_["obs_ref"])
-pk["req_obs"] = np.nan
-pk.loc[req_.index, "req_obs"] = req_["req_obs"]
-pk["req_obs"] = pk.groupby(["session_id", "src"])["req_obs"].ffill()
 rows = []
-for (a, mo), s in pk[pk["dir"] == "resp"].groupby(["attack", "mode"]):
-    n_unpaired = int(s["req_obs"].isna().sum())
-    s = s[s["req_obs"] == 0]
-    if a == "amplification":
-        s = s[s["cls"] != "attack"]                       # /large dolgulanmaz
-    vc = s["wire"].value_counts()
-    rows.append(dict(attack=a, mode=mo, n=len(s), n_eslesmeyen=n_unpaired, n_distinct=len(vc),
-                     top=" ".join(f"{k}:{v}" for k, v in vc.head(4).items()),
-                     top_share=round(vc.iloc[0] / len(s), 3) if len(s) else np.nan))
+
+
+def f2(pk, p_):
+    req_ = pk[pk["dir"] == "req"].copy()
+    req_["k"] = req_.groupby(["session_id", "src"]).cumcount()
+    ref_ = req_[req_["mode"] == "nosec"][["attack", "repetition", "stack", "src", "k", "observe"]].rename(
+        columns={"observe": "obs_ref"})
+    req_ = req_.reset_index().merge(ref_, on=["attack", "repetition", "stack", "src", "k"], how="left").set_index("index")
+    req_["req_obs"] = np.where(req_["observe"] >= 0, req_["observe"], req_["obs_ref"])
+    pk["req_obs"] = np.nan
+    pk.loc[req_.index, "req_obs"] = req_["req_obs"]
+    pk["req_obs"] = pk.groupby(["session_id", "src"])["req_obs"].ffill()
+    for (a, mo), s in pk[pk["dir"] == "resp"].groupby(["attack", "mode"]):
+        n_unpaired = int(s["req_obs"].isna().sum())
+        s = s[s["req_obs"] == 0]
+        if a == "amplification":
+            s = s[s["cls"] != "attack"]                       # /large dolgulanmaz
+        vc = s["wire"].value_counts()
+        rows.append(dict(profile=p_, attack=a, mode=mo, n=len(s), n_eslesmeyen=n_unpaired, n_distinct=len(vc),
+                         top=" ".join(f"{k}:{v}" for k, v in vc.head(4).items()),
+                         top_share=round(vc.iloc[0] / len(s), 3) if len(s) else np.nan))
+
+
+f2(pk, args.profile)
+for p_ in DF_PROF:                                        # p1, p3 (iter 13.4)
+    o = load("packets", p_)
+    o = o[(o["stack"] == args.stack) & (o["handshake"] == 0)].sort_values(["session_id", "t_rel"]).reset_index(drop=True)
+    o["src"] = np.where(o["cls"] == "benign", "benign", "A2")
+    f2(o, p_)
 save(pd.DataFrame(rows), "fcheck_response_sizes", "F2: Observe'suz ISTEGE verilen yanit boyutlari (istek-yanit eslesmeli, kip ici)")
 
 # F3: aynı REP'te benign istemcinin istek boyutu dizisi üç kipte aynı mı (fark sabit mi)?

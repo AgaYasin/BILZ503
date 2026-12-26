@@ -1,0 +1,4 @@
+# iter 13.4 yeniden uretim denemesi: ayni REP ikinci kez (3 kip, 3 sinif, 2 yigin)
+fuzzing nosec - p2 r3
+reject oscore - p2 r2 libcoap
+observe dtls on p2 r3
