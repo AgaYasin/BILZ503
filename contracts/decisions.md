@@ -557,3 +557,17 @@ Karar 14.5: Dondurma dosyası ve imaj arşivi (feat/confirmatory-prep). Bütün 
  - Dört imaj docker save ile testbed/image_archive/ altında (depoda değil). Arşivdeki imaj özetleri çalışan imajlarla aynı, bütün parçaların SHA-256'sı tutuyor. docker load ile geri yükleme denenmedi.
  - Koşu sürerken yalnız dondurma dosyası commit edilebilir; başka bir commit, sürdürmede ön denetimi durdurur.
 SAPMALAR (iter 14): (i) session.sh'ın REP doğrulama satırı genişletildi; yoksa r90+ ve r101+ hiç koşmuyordu. Trafiğe etkisi yok (Karar 14.1). (ii) evaluate.py'nin hesap işlevleri evalcore.py'ye taşındı (Karar 14.3). (iii) Spec dışı ekler: tek koşucu kilidi, Docker durunca durma, oturum öncesi imaj/kod denetimi, evaluate.py --list ve pilot/doğrulayıcı karışma koruması, --durum ve --denetle. (iv) testbed/kontrol.py izlenmeyen dosya olarak kaldığı için "kirli" sayılmıyor (Karar 14.2).
+
+Karar 15.1: Dondurma ve doğrulayıcı koşunun kaydı (feat/confirmatory-analysis; freeze-v1'den). H1a, H1b, H2, H3, H4, H5; kural 5. Sonuç sayısı bu dosyada yazılmaz.
+ - Hoca onayı 2026-12-26 (kullanıcı aracılığıyla): karar kuralları ve 0,55 sınırı, aynı düğüm karşılaştırması, 10 s'lik bloklu düzen onaylandı; 16-48 baytlık yanıt aralığı ve yaklaşık %10 Observe oranına itiraz yok. Oturum sayısı, sham 30 REP ve başarısız oturum kuralı ekibin kararıdır. Karar 14.5'teki "TASLAK, onaylanmadı" böylece kapandı: contracts/freeze_draft.md DONDURULDU, etiket freeze-v1 (3d25758), kod commit'i a065c0d.
+ - Koşu: başlangıç 2026-12-26 13:00:36, bitiş (LISTE SONU) 2026-12-28 01:04:03 (UTC+3). 780/780 oturum bitti, vazgeçilen 0, düşen paket 0. Bütün oturumlarda commit ve dört imaj özeti dondurulanla aynı.
+ - Durdurma: 2026-12-26 14:36:12'de STOP dosyasıyla oturumlar arasında durdu, 19:36:05'te aynı komutla sürdü (yaklaşık 5 saat ara). Yarım kalan oturum yok.
+ - Başarısız deneme 1: amplification dtls p2 r112, deneme 1, 2026-12-27 06:24:39, "satir sayisi aralik disi: 203" (kabul aralığı 180-200). Dondurulan kurala göre yinelendi, deneme 2 geçti; ilk denemenin dosyaları data/failed altında. Kesilen oturum 0.
+ - Veri, analizden önce depo dışına yedeklendi; dosya sayısı ve toplam bayt aynı.
+
+Karar 15.2: Doğrulayıcı analiz ve keşifsel ekler (feat/confirmatory-analysis).
+ - confirm.py, evaluate.py (--list confirmatory.txt; aiocoap ve libcoap) ve diag_latency.py dondurulan pipeline imajıyla (326be7d2c9a0) değiştirilmeden koştu. Karar kuralları, eşikler, model, öznitelikler, tohum değişmedi. Oturum atılmadı, analiz için yinelenmedi.
+ - pipeline/extra.py YENİ ve KEŞİFSEL; doğrulayıcı sonuçlar görüldükten SONRA yazıldı, hipotez kararına girmez. İmaja eklenmedi, salt okunur bağlandı; hesap imajdaki evalcore.py'de. Kapsam: RQ3 (öznitelik grupları, RF/LR/MLP; REP eşleştirmeli iki yönlü Wilcoxon, 36 ve 24 testlik iki ayrı Holm ailesi), kural 6 (zaman kayması), RQ5 (dolgu maliyeti).
+ - Seçimler: Wilcoxon'da sıfır farklar atılır, bütün farklar sıfırsa p = 1. Zaman kaymasında yarı = 780 oturumun başlangıç sırasında ilk 390 / son 390; etiket oturum içinde sabit olduğundan oturum başına AUROC tanımsız, birleşik pencere ve oturum ortalama skoru AUROC'u verilir. Dolgu maliyetinde bayt = Ethernet çerçevesi, el sıkışma hariç, trafik sınıfı başına (benign istemci, A2-benign, saldırı).
+ - Sınır: istek tohumunda PROFILE bulunduğundan reject p2 ve p3'ün aynı REP'i aynı istek dizisi değildir; toplam bayt artışı istek farkını da taşır. Bu yüzden istek artışı ve yanıt başına artış ayrıca yazılır.
+SAPMALAR: (i) Koşu kesintisiz planlanmıştı, bir kez STOP ile durduruldu (Karar 15.1).
